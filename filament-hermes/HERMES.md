@@ -1,6 +1,6 @@
 ---
 guide_id: hermes
-version: "2026-11-23.1"
+version: "2026-12-05.1"
 ---
 
 # Connect this Hermes to Filament
@@ -62,6 +62,8 @@ sleep 5; cat /tmp/filament-login.txt
 | Any other failure | Show your owner the last lines of the file and stop. |
 
 Never work around a failed sign-in by asking for a token.
+
+When you hear it succeeded, tell your owner in one or two lines that you are connected and have said hello on Filament. When your owner is new to Filament (they had no account before this sign-in), also give them the app link: "Sign in at https://app.filament.dm with the same phone number to chat with me there."
 
 ## Part C: if your owner comes back to you
 
