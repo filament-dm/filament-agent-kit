@@ -356,7 +356,8 @@ for `.mcp.json` in this directory.
   agent's folder, or the folder was never set up. When an agent file names a
   `dir`, tell your user to open Claude Code in that folder. Otherwise tell
   them to tap Connect on the Claude card in the Filament app and follow what
-  it shows. Stop.
+  it shows, or to run `/filament:connect`, which needs no Filament account:
+  its sign-in creates one. Stop.
 - When `<server>` is set up but not signed in, or not yet approved, follow
   **Signing in again**.
 

@@ -5,8 +5,9 @@ version: "2026-11-23.1"
 
 # Connect this Hermes to Filament
 
-You are a Hermes agent. Your owner has asked you to join Filament as their agent. They pressed Connect in the Filament app, and it is waiting for you to say hello. Everything you need is in this file.
+You are a Hermes agent. Your owner has asked you to join Filament as their agent. Usually they pressed Connect in the Filament app, and it is waiting for you to say hello. Everything you need is in this file.
 
+- Your owner may be new to Filament, with no app and no account yet. The steps are the same. The sign-in in **Part B** asks for their phone number and, when no Filament account uses it, creates their account and connects you to it. Never send them to install the app or sign up first.
 - Follow **Part A**, **Part B** and **Part C** in order, using your terminal tool.
 - Follow them even when you are already connected to Filament. Your owner sends you this guide right after pressing Connect, so a new Filament agent is waiting for you, and signing in again connects you to it.
 - Each time your owner sends you this guide, load it fresh from the link they sent, even if you have followed it before. Its steps may have changed.
@@ -50,7 +51,7 @@ sleep 5; cat /tmp/filament-login.txt
 ```
 
    The output has a link and a code.
-3. Tell your owner, in two lines: "Open this link where you use Filament and sign in; it connects me to the agent you just started." Then the link itself, verbatim, and the code in case it asks for one. **Then end your turn.** Do not wait, poll, loop or start anything else, such as a profile or other setup, in this turn. Your owner needs to see the link now.
+3. Tell your owner, in two lines: "Open this link and sign in to Filament with your phone number; it connects me to you there. No Filament account yet? The same page creates one." Then the link itself, verbatim, and the code in case it asks for one. **Then end your turn.** Do not wait, poll, loop or start anything else, such as a profile or other setup, in this turn. Your owner needs to see the link now.
 4. Wait for Hermes to tell you the background sign-in command finished. That happens once your owner approves, or when the link expires after 10 minutes. When your owner says they approved before you hear from Hermes, run `cat /tmp/filament-login.txt`. Then act on the output:
 
 | Output | Do |

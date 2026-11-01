@@ -19,6 +19,7 @@ Rules for the whole setup:
 
 ## Before you start
 
+- **New to Filament is fine:** when your user tapped Connect on the Claude card in the Filament app's Agents tab, the sign-in claims the agent that card reserved. When they didn't, or don't use Filament yet, carry on without asking. The sign-in asks for their phone number, creates their Filament account when that number has none, and makes the agent. Never send them to install the app or sign up first.
 - **Server:** the skill's argument when it is a URL. Otherwise the address on a `Server:` line in your user's message. Otherwise `https://api.filament.dm/mcp/agents`. Call it `<server URL>`.
 
 ## 1. Look at this folder
