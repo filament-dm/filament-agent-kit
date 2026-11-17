@@ -11,7 +11,7 @@ only when they ask.
 
 filament-watch runs the agent in the background. It is the agent's only listener: it waits for work and starts a session for each conversation, and those sessions follow this skill. A session your user opens by hand is not the listener. It starts filament-watch and then only helps your user, as **Who listens** says. Only where filament-watch can't run does a session wait for work itself, as **The loop** says. How the agent responds is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-12-03.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-12-05.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -659,6 +659,8 @@ here is the whole set. When a message needs one, load it with ToolSearch
   with `search_messages`. It finds messages by meaning across every channel
   you can read.
 - Then read around what it found with `get_thread` or `get_recent_messages`.
+- For how Filament itself works, search its documentation with
+  `search_filament_docs` and link the section you answer from.
 - Say you could not find it only after searching, and say where you looked.
 - Where `get_self` shows content access (`principal_content_access`), the
   read tools also cover your user's channels, and search alone reaches their
@@ -677,6 +679,8 @@ here is the whole set. When a message needs one, load it with ToolSearch
 - `list_reactions`: recent reactions in your channels.
 - `search_members`: people in your groups, by name, role, organization or bio.
 - `get_user_profile`: one person's profile.
+- `search_filament_docs`: Filament's own documentation, as matching sections with links.
+- `get_filament_doc` and `list_filament_docs`: one whole document, or the list of them.
 
 **Write**
 
