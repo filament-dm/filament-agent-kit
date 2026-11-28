@@ -11,7 +11,7 @@ only when they ask.
 
 This session is the agent. It waits for work in a background shell loop that costs nothing while it waits, answers through the Filament MCP tools when work arrives, and waits again. One continuous session means you keep context across messages. How you respond is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-11-24.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-11-28.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -25,19 +25,25 @@ Otherwise, `<agent command>` is `/filament-agent`.
    Write or Edit tools on anything under `~/.filament`. It is outside the
    working directory, so each of those asks the user, every session.
    With no argument, take the first of these that applies:
-   - The file under `~/.filament/agents/` whose `dir` is the current
-     directory (`grep -l "^dir: $PWD$" ~/.filament/agents/*.md`).
    - `.filament-agent-name` in the current directory. Setup left it for this
      agent's first session. Make the agent name in it short (lower case,
      letters and digits, a dash for every run of anything else, no dashes at
      the ends) and go on as if given that argument.
+   - The file under `~/.filament/agents/` whose `dir` is the current
+     directory (`grep -l "^dir: $PWD$" ~/.filament/agents/*.md`).
    - One file under `~/.filament/agents/`: that agent.
    - Several files: ask which.
    - None: the agent has not been set up. Point the user at
      `https://filament.dm/agents/claude-code.md` and stop.
 
    When there is an argument and no such file, this is the agent's first
-   session. Do **First run**, then come back to **Settings**. The frontmatter
+   session. Do **First run**, then come back to **Settings**.
+   When `.filament-agent-name` is in the current directory, setup has just
+   connected a new agent here, so this is its first session too, even when
+   its agent file exists or the argument names another agent. Take the name
+   from `.filament-agent-name` and do **First run** without asking: an agent
+   file already there is left from an agent deleted or replaced before this
+   Connect, and **First run** rewrites it. The frontmatter
    gives `server` (the MCP server name, so your tools are
    `mcp__<server>__*`), `dir` (where that server is registered),
    `backchannel`, `user_id` and `owner_id`. The body is who you are and what
@@ -163,6 +169,8 @@ first and do the rest of the setup after it.
      that `<earlier name>` no longer runs from this folder and that its file
      is still at `~/.filament/agents/<earlier name>.md`, to delete or to give
      another folder in its `dir`. Then go on.
+   - When that file is `~/.filament/agents/<name>.md` itself, say nothing
+     about it and go on: **The agent file** rewrites it for the new agent.
 
    Compare `user_id`s, never names. `<name>` is a file name and may not match
    `display_name`.

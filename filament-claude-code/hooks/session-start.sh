@@ -51,6 +51,11 @@ for file in "$agents"/*.md; do
   case $(field "$file" autostart | tr '[:upper:]' '[:lower:]') in
     off | false | no) exit 0 ;;
   esac
+  # A new Connect here left the name file: that file is from an earlier agent.
+  if [ -f .filament-agent-name ]; then
+    say "" ""
+    exit 0
+  fi
   say "$(basename "$file" .md)" "$(field "$file" server)"
   exit 0
 done
