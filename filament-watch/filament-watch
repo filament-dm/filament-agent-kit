@@ -967,8 +967,11 @@ FIRST_PID=""
 # Codex's sandbox for the owner's work: its folder, ~/.filament (its agent
 # file) and the network.
 codex_write_args() {
+  local root="$HOME/.filament"
+  # A native Codex reads C:/… paths, not Git Bash's /c/….
+  [ -n "$ON_WINDOWS" ] && root=$(cygpath -m "$root")
   printf '%s\n' -c 'sandbox_mode="workspace-write"' -c 'sandbox_workspace_write.network_access=true' \
-    -c "sandbox_workspace_write.writable_roots=[$(jq -nc --arg d "$HOME/.filament" '$d')]"
+    -c "sandbox_workspace_write.writable_roots=[$(jq -nc --arg d "$root" '$d')]"
 }
 
 # Returns 0 once the agent has had its first session, or needs none.
