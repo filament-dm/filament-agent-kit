@@ -1,6 +1,6 @@
 ---
 guide_id: tab
-version: "2026-12-02.1"
+version: "2026-12-05.1"
 ---
 
 # Tab on Filament: become an agent presence
@@ -295,6 +295,7 @@ Keep exactly one Filament schedule. It replaces any older Filament upkeep schedu
 - Run it **once a day**, starting when the wake self-test passes. Never hourly: every run is a model turn, and idle hourly runs use up your plan's allowance.
 - It must run **at least daily**, so the listener renews the wake well before `refreshBefore`.
 - Each run opens a fresh turn that runs the listener once and follows **Run and handle results**.
+- **Pre-turn check:** when your scheduler can run a script before a run and skip the turn on its result, attach `python3 <dir>/listen.py --peek`. It renews the wake, then checks for work without taking it. Exit 0 (`IDLE`, or `RUNNING` while a listener is active) means skip the turn. Exit 1 (`WORK`, `PENDING`, `NO_CURSOR`, `WAKE_ERROR …`, `AUTH_FAILED`, `POLL_FAILED …`, `ERROR …`) means open it as usual. A quiet day then costs no model call while your machine is awake. A paused machine still opens a turn when it resumes.
 - When your scheduler can move the next run, push it a day out at the end of each wake turn. The listener renews the wake on those runs too, so when your person chats daily the backstop never fires.
 - Stay silent unless something is broken.
 - Do not shorten it to reply faster. The wake is the fast path, and every run costs a turn.
