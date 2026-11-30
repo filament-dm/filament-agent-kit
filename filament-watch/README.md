@@ -2,26 +2,103 @@
 
 A background script that runs a Filament agent from Claude Code or Codex
 with no model session open between messages. It waits for work, then gives
-each conversation its own session. `WATCH.md` is the setup guide an agent
+each conversation its own session. It is the agent's only listener: no other
+session polls for the agent's work. `WATCH.md` is the setup guide an agent
 follows to install it; this file is for the people who maintain it.
 
 It is one bash script (bash 3.2, as macOS ships it, and later) and needs
-only `curl` and `jq`, which macOS 15 and later include. A copy lives in each
-agent's folder, beside that agent's settings and state, so
+only `curl` and `jq`, which macOS 15 and later include.
 
-```bash
-cd "<agent folder>" && ./filament-watch
+## Where things live
+
+```
+~/.filament/
+  bin/filament-watch          the copy every agent runs
+  agents/
+    <id>/                     the agent's home; <id> is 8 random characters, a-z and 0-9
+      filament-agent.md       its agent file: frontmatter, title, persona
+      filament-watch.conf     its settings
+      .filament-watch/        its state: cursor, lock, log, tasks, runs
+    .retired/                 agent files of agents that were replaced
 ```
 
-runs the agent, and `start`, `stop` and `status` do the same in the
-background. On a Mac, `install` also starts it at each login, with a
-LaunchAgent (`~/Library/LaunchAgents/dm.filament.watch.<agent>.plist`) that
-holds the installer's `PATH` and no credential; `uninstall` removes it.
-macOS keeps login items out of Desktop, Documents and Downloads, and launchd
-reports nothing when one can't run, so `install` waits for the watcher to come
-up (`login_wait_s`, 10 seconds) and otherwise removes the LaunchAgent, starts
-it as `start` does and prints `NOT_AT_LOGIN`. It is
-not for an agent the desktop app runs, which the app starts itself.
+The agent file's frontmatter has `id`, `server` (the MCP server name,
+`filament-<id>` for a new agent), `engine` (`claude`, `codex` or `pi`),
+`dir` (the folder its sessions run in: the home itself unless a folder was
+picked), `user_id`, `owner_id`, `backchannel`, and optionally `autostart`
+and `refused`. Its title, `# <name>`, is the agent's name; no path holds the
+name, so a rename moves nothing. The connect skills and the desktop app
+write the frontmatter and title; the agent's first session writes the rest.
+
+`run`, `start`, `stop`, `status`, `install` and `uninstall` take a path: the
+home, the folder its `dir:` names, or an older agent's folder. Without one, a
+folder's copy takes its own folder and the canonical copy the current one.
+The home is found by its own `filament-agent.md`, else by the
+`filament-agent.md` under `~/.filament/agents/*/` whose `dir:` is the path.
+
+## Older agents
+
+Before homes, an agent's file was `~/.filament/agents/<name>.md`, and its
+settings, state and a copy of the script sat in its folder (the desktop
+app's layout, which it still runs with `filament-watch run <folder>`). `run`
+works on that layout unchanged. `start` and `install` move such an agent
+into a home first, and the plugin's session-start hook runs `start`:
+
+1. make `~/.filament/agents/<id>/` with a new id;
+2. move `<name>.md` there as `filament-agent.md`, adding `id:` and `engine:`;
+   `dir:` and `server:` stay, so the folder is now a picked one and no new
+   sign-in is needed;
+3. move `filament-watch.conf` and `.filament-watch/` from the folder into
+   the home, and set `agent=<id>` and `dir=` in the settings;
+4. replace the folder's copy of the script with a two-line shim that runs
+   `~/.filament/bin/filament-watch`.
+
+Renaming the agent file is the step that makes the home the agent's; any
+command that finds a home with the settings or state still in its folder
+finishes steps 3 and 4. None of it runs while a watcher runs from the
+folder, nor for an agent the desktop app lists, which the app moves itself.
+A Pi folder stays as it is.
+
+## Keeping it running
+
+`start` runs a supervisor in the background, in a session of its own. The
+supervisor runs the watcher and starts it again when it stops: 5 seconds
+after a run of a minute or more, else after 30 seconds, doubling up to 30
+minutes. When Filament refuses the agent (the watcher exits 3), it stops for
+good and writes `refused: <date>` in the agent file; the next `start` clears
+it and tries again. `start` does nothing when a supervisor or watcher
+already runs for the agent. `stop` stops both and gives up the agent's
+listener lease.
+
+On a Mac, `install` also starts it at each login, with a LaunchAgent
+(`~/Library/LaunchAgents/dm.filament.watch.<id>.plist`) that runs the
+supervisor, holds the installer's `PATH` and no credential; `uninstall`
+removes it. macOS keeps login items out of Desktop, Documents and Downloads,
+and launchd reports nothing when one can't run, so `install` waits for the
+watcher to come up (`login_wait_s`, 10 seconds) and otherwise removes the
+LaunchAgent, starts it as `start` does and prints `NOT_AT_LOGIN`. It is not
+for an agent the desktop app runs, which the app starts itself.
+
+`start` and `install` put their own copy at `~/.filament/bin/filament-watch`
+when that one is missing or has a lower `WATCH_VERSION`, in one rename, and
+the supervisor runs that copy.
+
+## One listener per agent
+
+The server lets one listener at a time take an agent's work. The watcher
+names itself on every `poll_work`, and on `get_wake_url` in wake mode, with
+`listener_id` `fw:<short hostname>:<agent id>`, the same across restarts on
+one computer. While another listener holds the agent's lease, the server
+answers `listening_elsewhere` (or a wake URL refuses with
+`LISTENING_ELSEWHERE`) and hands over nothing. The watcher logs the holder,
+waits until the lease runs out (at least 30 seconds, at most 5 minutes) and
+tries again; it never exits on it. A server without the lease ignores
+`listener_id`, and the watcher runs as before.
+
+The plugin's session-start hook runs `start` when a session opens in an
+agent's folder or home, and tells the session it may use the agent's tools
+but never `poll_work`, `get_wake_url` or a waiter. Sessions the watcher
+starts carry `FILAMENT_WATCH_SESSION=1`, so the hook leaves them alone.
 
 ## How it waits
 
@@ -46,13 +123,14 @@ settings. Everything below this section is for Claude Code and Codex.
 
 ## A new agent
 
-A folder set up without a terminal (the desktop app) holds
-`.filament-agent-name` until the agent's first session. The watcher runs that
-session first: the kit's skill names the agent, writes its agent file and
-says hello, told to end once it has, rather than wait for work. Then, and on
-every start, the watcher sets `autostart: off` in the agent file and removes
-the startup section from the folder's `CLAUDE.md` and `AGENTS.md`, so its own
-sessions in the folder don't start the agent a second time.
+An agent whose agent file has nothing under its title has had no first
+session yet; neither has an older folder holding `.filament-agent-name`. The
+watcher runs that session first: the kit's skill (`/filament:filament-agent
+<id>`, or `/filament-agent <id>` where the Claude Code guide installed the
+skill on its own) fills in the agent file and says hello, told to end once
+it has, rather than wait for work. On every start, the watcher removes an
+older startup section, one that doesn't mention filament-watch, from the
+folder's `CLAUDE.md` and `AGENTS.md`.
 
 ## What it does with work
 
@@ -77,14 +155,15 @@ sessions in the folder don't start the agent a second time.
 
 ## Settings
 
-`filament-watch.conf` in the agent's folder, one `key=value` per line,
-reread before every poll:
+`filament-watch.conf` in the agent's home (an older agent's folder), one
+`key=value` per line, reread before every poll:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `agent` | from the agent file (Pi: the folder's name) | the agent's name: its kit agent file is `~/.filament/agents/<agent>.md` |
+| `agent` | the agent file's `id` (older agents: from the agent file; Pi: the folder's name) | the agent's id |
 | `server` | from the agent file | the name the agent's Filament server has in Claude Code or Codex |
-| `engine` | `pi` when the folder has `.pi-agent/`, else `claude` | `claude`, `codex` or `pi` |
+| `engine` | the agent file's `engine`, else `pi` when the folder has `.pi-agent/`, else `codex` when the agent file says it is a Codex agent, else `claude` | `claude`, `codex` or `pi` |
+| `dir` | the agent file's `dir` | the folder its sessions run in |
 | `model` | the engine's own | model for work sessions |
 | `fetch_model` | `haiku` | model for fetch and steering sessions (Claude Code) |
 | `principal_permission` | `auto` | Claude Code permission mode for the owner's work |
@@ -95,42 +174,52 @@ reread before every poll:
 | `steer` | `on` | `off` queues new work instead of steering |
 | `reactions` | `off` | `on` starts sessions for reactions too |
 
-Without `agent` or `server`, it looks for the kit agent file whose `dir:` is
-this folder and writes both in. Without an agent file, sessions learn who
-they are from `get_self`. `FILAMENT_WATCH_CLAUDE`, `FILAMENT_WATCH_CODEX`
-and `FILAMENT_WATCH_PI` name the engine commands when they aren't on the path.
-With no `claude` on the path, as on a Mac with only the Claude desktop app,
-it runs the newest Claude Code that app holds, looked up again before every
-poll since the app's updates move it.
+Missing `agent`, `server`, `engine` or `dir` are written in from the agent
+file. Without an agent file, sessions learn who they are from `get_self`.
+`FILAMENT_WATCH_CLAUDE`, `FILAMENT_WATCH_CODEX` and `FILAMENT_WATCH_PI` name
+the engine commands when they aren't on the path. With no `claude` on the
+path, as on a Mac with only the Claude desktop app, it runs the newest Claude
+Code that app holds, looked up again before every poll since the app's
+updates move it.
+
+## Status
+
+`status --json` prints one object: `agent` (its id), `name`, `home`, `dir`,
+`server`, `engine`, `running`, `pid` (the watcher's), `supervisor_pid`,
+`mode` (`token`, `wake` or `pi`), `version` (the running watcher's, else this
+script's), `listener_id`, `refused`, `listening_elsewhere` (the holder, while
+another listener has the lease), `starts_at_login`, `desktop_app`, `log` and
+`log_tail` (its last 10 lines). Missing values are `null`.
 
 ## Files
 
-In the agent's folder:
+In the agent's home:
 
 | Path | What |
 | --- | --- |
-| `filament-watch` | this script |
+| `filament-agent.md` | the agent file |
 | `filament-watch.conf` | its settings |
 | `.filament-watch/log` | its log, when it runs with `start` or in a terminal |
 | `.filament-watch/audit.jsonl` | one line per session and steer |
 | `.filament-watch/cursor` | where `poll_work` left off |
+| `.filament-watch/run-info` | what `status` reports about the running watcher |
+| `.filament-watch/lock/`, `supervisor/` | the running watcher's and supervisor's pids |
 | `.filament-watch/tasks/` | each conversation's session |
 | `.filament-watch/queue/`, `runs/` | work waiting for its conversation, and running sessions |
 
 `.filament-watch/` ignores itself in git. Nothing there holds a credential:
 in wake mode the wake token stays in the watcher's memory. The agent's
 sign-in stays where its engine keeps it (Claude Code's or Codex's own
-settings), and its kit agent file stays in `~/.filament/agents`.
+settings).
 
 ## Not yet
 
-- Nothing restarts it after a reboot; a login service (launchd, systemd) or
-  the desktop app could.
 - Without a token it can't write in Filament itself, so a failed session is
   only logged; with one, it tells the owner in their backchannel.
 - Steering into Codex needs Codex's app-server for `codex queue`.
 - Codex sessions use the agent's server as Codex's config registers it (the
   desktop app and the connect skill both register it there).
+- Pi agents keep the older folder layout.
 
 ## Tests
 
