@@ -11,6 +11,18 @@
           }
         ]
       }
+    ],
+    "StopFailure": [
+      {
+        "matcher": "rate_limit|overloaded|authentication_failed|oauth_org_not_allowed|account_on_hold|verification_required|billing_error|model_not_found|server_error|cloud_credential_error",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/stop-failure.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

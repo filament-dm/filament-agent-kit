@@ -11,7 +11,7 @@ only when they ask.
 
 This session is the agent. It waits for work in a background shell loop that costs nothing while it waits, answers through the Filament MCP tools when work arrives, and waits again. One continuous session means you keep context across messages. How you respond is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-11-24.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-11-30.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -357,6 +357,18 @@ agent.
    turn. It costs no model calls while it waits and keeps you shown as
    online. Never run two waiters at once. The URL reveals only whether you
    have work and expires on its own. Never put it anywhere but that command.
+
+   When the response also has `trouble_url` and `trouble_token`, save them
+   before you start the waiter. The plugin's StopFailure hook uses them to
+   tell Filament when an API error ends your turn (out of credit, signed
+   out), and Filament tells your owner. Run this in the shell:
+
+   ```sh
+   (umask 077; printf 'url=%s\ntoken=%s\n' '<trouble_url>' '<trouble_token>' > ~/.filament/agents/<name>.trouble)
+   ```
+
+   The token can only report that this agent's model is failing. Save it
+   again each time you call `get_wake_url`.
 
    Where there is no `get_wake_url` tool, the server is older. Wait with
    `poll_work` instead: call it with `wait_seconds` 60 and the `cursor` from

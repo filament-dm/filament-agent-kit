@@ -59,6 +59,11 @@ else:
     time.sleep(float(os.environ.get("FAKE_WORK_SECONDS", "0.3")))
     (fake / "done").mkdir(exist_ok=True)
     (fake / "done" / str(time.time())).write_text("")
+    if os.environ.get("FAKE_API_ERROR"):
+        print(json.dumps({"type": "result", "is_error": True, "terminal_reason": "api_error",
+                          "api_error": os.environ["FAKE_API_ERROR"],
+                          "result": "You've hit your limit"}))
+        sys.exit(1)
     print(json.dumps({"type": "result", "is_error": False, "total_cost_usd": 0.01,
                       "session_id": value("--session-id") or value("--resume")}))
 '''
@@ -105,6 +110,7 @@ class FakeFilament:
         self.wake_hold = 0
         self.wake_requests = 0
         self.calls = []
+        self.troubles = []
         self.status_for_poll = 200
         handler = self._handler()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -155,6 +161,9 @@ class FakeFilament:
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["content-length"])) or b"{}")
+                if self.path.endswith("/trouble"):
+                    fake.troubles.append({"auth": self.headers.get("authorization"), "body": body})
+                    return self._send(200, {"kind": "usage_limit"})
                 if self.headers.get("authorization") != "Bearer fmcp_testtoken":
                     return self._send(401, {})
                 method = body.get("method")
@@ -255,6 +264,19 @@ class WatchTests(unittest.TestCase):
         # The next poll passes the cursor, which acknowledges the work.
         polls = [c["arguments"] for c in self.server.calls if c["name"] == "poll_work"]
         self.assertEqual(polls[1].get("cursor"), "c1")
+
+    def test_a_session_the_provider_refused_is_reported(self):
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch({**self.token_env(), "FAKE_API_ERROR": "usage_limit_reached"})
+        (trouble,) = self.server.troubles
+        self.assertEqual(trouble["auth"], "Bearer fmcp_testtoken")
+        self.assertEqual(trouble["body"], {"reason": "usage_limit_reached", "provider": "anthropic",
+                                           "detail": "You've hit your limit"})
+
+    def test_a_session_that_succeeds_reports_nothing(self):
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch(self.token_env())
+        self.assertEqual(self.server.troubles, [])
 
     def test_the_token_never_reaches_a_claude_session(self):
         self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
@@ -532,6 +554,21 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(len(work), 1)
         self.assertIn("$e1", self.value(work[0], "-p"))
         self.assertEqual((self.state / "cursor").read_text().strip(), "c1")
+
+    def test_without_a_token_it_reports_trouble_with_the_trouble_token(self):
+        fetch = self.fake_dir / "fetch"
+        (fetch / "get_wake_url").mkdir(parents=True)
+        (fetch / "get_wake_url/1.json").write_text(json.dumps(
+            {"wake_url": f"{self.server.url}/wake", "wake_token": "tok",
+             "trouble_url": f"{self.server.url}/mcp/agents/trouble", "trouble_token": "trb"}))
+        (fetch / "poll_work").mkdir()
+        (fetch / "poll_work/1.json").write_text(json.dumps(
+            {"work": [message_item("$e1")], "cursor": "c1"}))
+        self.server.wakes = [1]
+        self.run_watch({**self.env, "FAKE_API_ERROR": "billing_error"})
+        (trouble,) = self.server.troubles
+        self.assertEqual(trouble["auth"], "Trouble trb")
+        self.assertEqual(trouble["body"]["reason"], "billing_error")
 
     def fake_launchctl(self, runs=True):
         """A launchctl that records its calls and, like launchd, runs the

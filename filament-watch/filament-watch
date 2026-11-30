@@ -10,7 +10,7 @@
 
 set -u
 
-WATCH_VERSION="2026-11-25.2"
+WATCH_VERSION="2026-11-30.1"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 AGENTS_DIR=${FILAMENT_AGENTS_DIR:-$HOME/.filament/agents}
@@ -326,6 +326,8 @@ Call the MCP tool $name on the server $SERVER once, $how" \
 
 WAKE_URL=""
 WAKE_TOKEN=""
+TROUBLE_URL=""
+TROUBLE_TOKEN=""
 
 ensure_wake() {
   [ -n "$WAKE_TOKEN" ] && return 0
@@ -334,6 +336,8 @@ ensure_wake() {
   [ $rc = 0 ] || return $rc
   WAKE_URL=$(jq -r '.wake_url // empty' "$STATE/.result")
   WAKE_TOKEN=$(jq -r '.wake_token // empty' "$STATE/.result")
+  TROUBLE_URL=$(jq -r '.trouble_url // empty' "$STATE/.result")
+  TROUBLE_TOKEN=$(jq -r '.trouble_token // empty' "$STATE/.result")
   rm -f "$STATE/.result"
   [ -n "$WAKE_URL" ] && [ -n "$WAKE_TOKEN" ] && return 0
   log "get_wake_url gave no URL; this server may be too old for the watcher"
@@ -598,6 +602,50 @@ drain_queues() {
   done
 }
 
+# --- Telling Filament the engine is failing ------------------------------------
+# A session the provider refused (out of credit, signed out, a usage limit)
+# can't say so itself. The watcher reports it, and Filament tells the owner.
+
+# Prints the trouble report for a failed run as JSON, or nothing when the
+# failure was not the provider's.
+run_trouble() {
+  local base=$1
+  case $ENGINE in
+    claude)
+      jq -c 'select(.type == "result") | . as $r
+        | (.api_error // .api_error_type // (if ((.result // "") | test("Failed to authenticate|OAuth"; "i"))
+             then "authentication_failed" else null end)) as $reason
+        | select($reason != null or .terminal_reason == "api_error")
+        | {reason: ($reason // "provider_error"), provider: "anthropic",
+           detail: (($r.result // "") | tostring | .[0:500])}' "$base.out" 2>/dev/null | tail -1
+      ;;
+    codex)
+      jq -c 'select(.type == "turn.failed")
+        | {reason: "provider_error", provider: "openai",
+           detail: ((.error.message // "") | tostring | .[0:500])}' "$base.out" 2>/dev/null | tail -1
+      ;;
+  esac
+}
+
+# POSTs a trouble report: with the bearer when the watcher has one, else with
+# the token get_wake_url handed out. Best effort; a server without the
+# endpoint just answers 404.
+report_trouble() {
+  local body=$1 url auth
+  if [ "$TRANSPORT" = token ]; then
+    url="${FILAMENT_SERVER_URL%/}/trouble"
+    auth="Bearer $FILAMENT_AGENT_TOKEN"
+  elif [ -n "$TROUBLE_URL" ] && [ -n "$TROUBLE_TOKEN" ]; then
+    url=$TROUBLE_URL
+    auth="Trouble $TROUBLE_TOKEN"
+  else
+    return 0
+  fi
+  printf 'header = "Authorization: %s"\n' "$auth" |
+    curl -sS -K - -m 5 -o /dev/null -X POST -H 'content-type: application/json' \
+      --data-binary "$body" "$url" >/dev/null 2>&1 || log "couldn't report the failure to Filament"
+}
+
 failure_note() {
   local key=$1 why=$2
   [ "$TRANSPORT" = token ] || return 0
@@ -606,7 +654,7 @@ failure_note() {
 }
 
 finish_run() {
-  local id=$1 base="$STATE/runs/$1" kind rc mode h t is_error cost tid key
+  local id=$1 base="$STATE/runs/$1" kind rc mode h t is_error cost tid key trouble
   kind=$(cat "$base.kind" 2>/dev/null)
   rc=$(cat "$base.rc" 2>/dev/null)
   rc=${rc:-1}
@@ -634,6 +682,8 @@ finish_run() {
         # A session that failed starts fresh next time.
         tset "$STATE/tasks/$h" "session_$mode" ""
         failure_note "$key" "exit $rc"
+        trouble=$(run_trouble "$base")
+        [ -n "$trouble" ] && report_trouble "$trouble"
       fi
       audit "$(jq -nc --arg key "$key" --argjson rc "$rc" --argjson t "$t" --argjson cost "${cost:-null}" \
         --arg err "$is_error" '{t: $t, event: "session_end", key: $key, rc: $rc, error: ($err == "true"), cost_usd: $cost}')"
