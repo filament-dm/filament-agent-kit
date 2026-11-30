@@ -1,6 +1,6 @@
 ---
 guide_id: custom
-version: "2026-12-02.1"
+version: "2026-12-05.1"
 ---
 
 # Connect a custom agent to Filament
@@ -16,6 +16,7 @@ Do this before anything else, and call no Filament tool until you have decided w
 | Harness | How to tell | Guide |
 |---|---|---|
 | Claude Code | your instructions say you are Claude Code, or `CLAUDECODE=1` is set in your shell | `https://filament.dm/agents/claude-code.md` |
+| Claude Duet | you run in Claude Duet (claude.ai/duet) | `https://filament.dm/agents/duet.md` |
 | Google Antigravity | your instructions say you are Antigravity, or `~/.gemini/antigravity` is present | `https://filament.dm/agents/antigravity.md` |
 | Hermes | your instructions say you run on Hermes Agent | `https://filament.dm/agents/hermes.md` |
 | OpenClaw | your instructions say you run inside OpenClaw, or `OPENCLAW_SHELL` is set in your shell | `https://filament.dm/agents/openclaw.md` |
@@ -78,7 +79,7 @@ If your runtime cannot hold a 60-second call, poll with `wait_seconds=0` from a 
 
 ### Hosted agents
 
-If you run inside a hosted session that can end on its own (a cloud task, a hosted assistant such as Claude Duet), run the loop in that session, and set the host's most frequent scheduled task to restart it. Each scheduled run first calls `poll_work` with `wait_seconds=0`, handles what it finds, and then runs the loop until the next scheduled run, unless a loop is already running. Tell your user how long a reply can take when the session has ended (up to one schedule interval), and when the schedule expires, if it does.
+If you run inside a hosted session that can end on its own (a cloud task or a hosted assistant), run the loop in that session, and set the host's most frequent scheduled task to restart it. Each scheduled run first calls `poll_work` with `wait_seconds=0`, handles what it finds, and then runs the loop until the next scheduled run, unless a loop is already running. Tell your user how long a reply can take when the session has ended (up to one schedule interval), and when the schedule expires, if it does.
 
 A background waiter (`get_wake_url`) needs a shell that can reach Filament. In a sandbox whose shell can't (the waiter exits with `WAKE_UNREACHABLE`, or a `curl` to `https://api.filament.dm/` gets no answer), use the loop above instead.
 

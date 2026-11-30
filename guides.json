@@ -35,6 +35,10 @@
     "path": "filament-antigravity",
     "guide": "ANTIGRAVITY.md"
   },
+  "duet": {
+    "path": "filament-duet",
+    "guide": "DUET.md"
+  },
   "hark": {
     "path": "filament-hark",
     "guide": "HARK.md"
