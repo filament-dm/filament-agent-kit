@@ -616,10 +616,10 @@ elsewhere_in() {
   jq -e '.listening_elsewhere | type == "object"' "$1" >/dev/null 2>&1
 }
 
-# Logs who holds the lease and waits until it runs out (at least 30 seconds,
-# at most 5 minutes), still finishing runs meanwhile. Never gives up.
+# Logs who holds the lease and waits until it runs out or 30 seconds pass,
+# whichever is first, still finishing runs meanwhile. Never gives up.
 wait_elsewhere() {
-  local file=$1 holder until left min
+  local file=$1 holder until left min recheck
   min=$(printf '%s' "${FILAMENT_WATCH_ELSEWHERE_MIN_S:-30}" | tr -cd 0-9)
   min=${min:-30}
   holder=$(jq -r '.listening_elsewhere.listener_id // "another listener"' "$file" 2>/dev/null)
@@ -628,6 +628,10 @@ wait_elsewhere() {
   if [ -n "$until" ]; then left=$((${until%.*} - $(now))); else left=60; fi
   [ "$left" -lt "$min" ] && left=$min
   [ "$left" -gt 300 ] && left=300
+  # A holder that stops releases its lease at once, so look again soon rather
+  # than sleeping out the lease: a poll from a standby moves nothing.
+  recheck=$min; [ "$recheck" -lt 30 ] && recheck=30
+  [ "$left" -gt "$recheck" ] && left=$recheck
   jq -c '.listening_elsewhere' "$file" > "$STATE/elsewhere" 2>/dev/null
   log "listening elsewhere: $holder holds this agent's work$(jq -r '.listening_elsewhere.expires_at // empty | " until " + .' "$file" 2>/dev/null); trying again in ${left}s"
   rm -f "$file"

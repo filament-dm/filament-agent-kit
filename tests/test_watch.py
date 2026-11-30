@@ -918,6 +918,16 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(len(self.claude_calls("work")), 1, self.log)
         self.assertFalse((self.state / "elsewhere").exists())
 
+    def test_a_standby_looks_again_without_sleeping_out_a_long_lease(self):
+        self.server.elsewhere = [{"listener_id": "fw:laptop:tester", "since": iso_in(-60),
+                                  "expires_at": iso_in(110)}]
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        began = time.time()
+        proc = self.run_watch(self.token_env())
+        self.assertEqual(proc.returncode, 0, self.log)
+        self.assertRegex(self.log, r"trying again in (29|30)s")
+        self.assertLess(time.time() - began, 100)
+
     def test_a_wake_url_another_listener_took_over_waits_then_tries_again(self):
         fetch = self.fake_dir / "fetch"
         (fetch / "get_wake_url").mkdir(parents=True)
