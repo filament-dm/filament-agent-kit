@@ -16,6 +16,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "filament-watch/filament-watch"
@@ -33,6 +34,11 @@ with open(fake / "calls.jsonl", "a") as f:
 def value(flag):
     return args[args.index(flag) + 1] if flag in args else None
 
+if args[:1] == ["mcp"]:
+    # `claude mcp add/remove`, as `filament-watch login` runs them.
+    with open(fake / "mcp.jsonl", "a") as f:
+        f.write(json.dumps({"args": args, "cwd": os.getcwd()}) + "\n")
+    sys.exit(0)
 prompt = value("-p") or ""
 error = os.environ.get("FAKE_ERROR")
 if error and (prompt.startswith(("/filament:filament-agent ", "/filament-agent "))
@@ -108,6 +114,13 @@ sys.exit(1)
 '''
 
 
+FAKE_CODEX_MCP = r'''#!/usr/bin/env python3
+import json, os, sys
+with open(os.path.join(os.environ["FAKE_DIR"], "codex-mcp.jsonl"), "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\n")
+'''
+
+
 FAKE_LAUNCHCTL = r'''#!/usr/bin/env python3
 import os, plistlib, subprocess, sys
 RUNS = True
@@ -153,6 +166,12 @@ class FakeFilament:
         self.elsewhere = []
         # Wake URL hits answered as from a listener that lost its lease.
         self.wake_elsewhere = 0
+        # The device grant: token polls answered pending before the approval
+        # (None: never approved), or an error that ends the sign-in.
+        self.pending_polls = 1
+        self.device_error = None
+        self.registered = []
+        self.token_polls = []
         handler = self._handler()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -205,8 +224,37 @@ class FakeFilament:
                 pending = fake.wakes.pop(0) if fake.wakes else 0
                 self._send(200, {"pending": pending})
 
+            def oauth(self, raw):
+                path = self.path.split("/oauth", 1)[1]
+                if path == "/register":
+                    body = json.loads(raw)
+                    fake.registered.append(body)
+                    return self._send(201, {"client_id": "cl_1", "client_name": body["client_name"]})
+                form = {k: v[0] for k, v in parse_qs(raw.decode()).items()}
+                if form.get("client_id") != "cl_1":
+                    return self._send(400, {"error": "invalid_client"})
+                if path == "/device_authorization":
+                    return self._send(200, {"device_code": "dev_secret", "user_code": "BCDF-GHJK",
+                                            "verification_uri": f"{fake.url}/device",
+                                            "verification_uri_complete": f"{fake.url}/device?user_code=BCDF-GHJK",
+                                            "expires_in": 3, "interval": 0})
+                if path == "/token":
+                    fake.token_polls.append(form)
+                    if form.get("device_code") != "dev_secret":
+                        return self._send(400, {"error": "invalid_grant"})
+                    if fake.device_error:
+                        return self._send(400, {"error": fake.device_error})
+                    if fake.pending_polls is None or len(fake.token_polls) <= fake.pending_polls:
+                        return self._send(400, {"error": "authorization_pending"})
+                    return self._send(200, {"access_token": "fmcp_testtoken", "token_type": "Bearer",
+                                            "agent_user_id": "@a:x", "principal_user_id": "@p:x"})
+                return self._send(404, {})
+
             def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers["content-length"])) or b"{}")
+                raw = self.rfile.read(int(self.headers["content-length"]))
+                if "/oauth/" in self.path:
+                    return self.oauth(raw)
+                body = json.loads(raw or b"{}")
                 if self.headers.get("authorization") != "Bearer fmcp_testtoken":
                     return self._send(401, {})
                 method = body.get("method")
@@ -325,6 +373,8 @@ class WatchTests(unittest.TestCase):
         calls = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
         def kind_of(call):
             args = call["args"]
+            if args[:1] == ["mcp"]:
+                return "mcp"
             if "stream-json" in args:
                 return "fetch"
             if "steering dispatcher" in args[args.index("-p") + 1]:
@@ -660,6 +710,90 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(len(work), 1)
         self.assertIn("$e1", self.value(work[0], "-p"))
         self.assertEqual((self.state / "cursor").read_text().strip(), "c1")
+
+    def login(self, *args, env=None):
+        return self.run_watch({**(env or self.env), "FILAMENT_WATCH_NO_BROWSER": "1"}, "login",
+                              "--server", f"{self.server.url}/mcp", *args)
+
+    def mcp_calls(self):
+        path = self.fake_dir / "mcp.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_login_signs_in_once_and_the_watcher_waits_with_no_model(self):
+        home = self.use_home()
+        proc = self.login(str(home))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(f"APPROVE {self.server.url}/device?user_code=BCDF-GHJK", proc.stdout)
+        self.assertIn("SIGNED_IN abcd1234", proc.stdout)
+        # Typed by its name, so the server reconnects or makes a Claude agent.
+        self.assertEqual(self.server.registered[0]["client_name"], "Claude Code (filament-watch)")
+        self.assertEqual(self.server.token_polls[-1]["grant_type"], "urn:ietf:params:oauth:grant-type:device_code")
+        token = self.state / "token"
+        self.assertEqual(token.read_text().strip(), "fmcp_testtoken")
+        self.assertEqual(token.stat().st_mode & 0o777, 0o600)
+        self.assertIn(f"server_url={self.server.url}/mcp\n", self.conf.read_text())
+        self.assertFalse((self.state / ".device_code").exists())
+        self.assertFalse((self.state / ".oauth").exists())
+        # Sessions in the agent's folder get the server with the token as a header.
+        add = [c for c in self.mcp_calls() if c["args"][1] == "add"]
+        self.assertEqual(len(add), 1)
+        self.assertEqual(add[0]["cwd"], str(self.folder))
+        self.assertEqual(add[0]["args"][1:], ["add", "--scope", "local", "--transport", "http", "filament-tester",
+                                             f"{self.server.url}/mcp", "--header",
+                                             "Authorization: Bearer fmcp_testtoken"])
+        # The watcher then needs no token in its environment and no fetch session.
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch(self.env, "run", str(home))
+        self.assertEqual(self.claude_calls("fetch"), [], self.log)
+        self.assertEqual(len(self.claude_calls("work")), 1, self.log)
+        self.assertIn("waiting by token", self.log)
+        self.assertIn("poll_work", [c["name"] for c in self.server.calls])
+
+    def test_login_for_codex_writes_its_server_with_the_token(self):
+        home = self.use_home()
+        self.conf.write_text(self.conf.read_text().replace("engine=claude", "engine=codex"))
+        codex = self.fake_dir / "codex"
+        codex.write_text(FAKE_CODEX_MCP)
+        codex.chmod(0o755)
+        proc = self.login(str(home), env={**self.env, "FILAMENT_WATCH_CODEX": str(codex)})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.server.registered[0]["client_name"], "Codex (filament-watch)")
+        calls = [json.loads(line) for line in (self.fake_dir / "codex-mcp.jsonl").read_text().splitlines()]
+        self.assertEqual(calls, [["mcp", "remove", "filament-tester"]])
+        config = (Path(self.env["HOME"]) / ".codex/config.toml").read_text()
+        self.assertIn(f'[mcp_servers.filament-tester]\nurl = "{self.server.url}/mcp"\n', config)
+        self.assertIn('[mcp_servers.filament-tester.http_headers]\nAuthorization = "Bearer fmcp_testtoken"\n', config)
+
+    def test_login_says_when_nobody_approves_in_time(self):
+        home = self.use_home()
+        self.server.pending_polls = None
+        proc = self.login(str(home))
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("LOGIN_FAILED nobody approved the link in time", proc.stdout)
+        self.assertFalse((self.state / "token").exists())
+        self.assertEqual(self.mcp_calls(), [])
+
+    def test_login_says_when_the_owner_declines(self):
+        home = self.use_home()
+        self.server.device_error = "access_denied"
+        proc = self.login(str(home))
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("LOGIN_FAILED the sign-in was declined", proc.stdout)
+        self.assertFalse((self.state / "token").exists())
+
+    def test_login_needs_a_home(self):
+        proc = self.login()
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("needs the agent's home", proc.stderr)
+
+    def test_the_desktop_apps_token_wins_over_a_saved_one(self):
+        home = self.use_home()
+        self.state.mkdir(exist_ok=True)
+        (self.state / "token").write_text("fmcp_stale\n")
+        self.conf.write_text(self.conf.read_text() + f"server_url={self.server.url}/elsewhere\n")
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch(self.token_env(), "run", str(home))
+        self.assertEqual(len(self.claude_calls("work")), 1, self.log)
 
     def fake_launchctl(self, runs=True):
         """A launchctl that records its calls and, like launchd, runs the

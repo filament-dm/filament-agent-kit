@@ -287,6 +287,24 @@ Run `codex mcp list`.
 
 ## Signing in again
 
+When `~/.filament/bin/filament-watch` exists, it signs the agent in: one
+approval, and it puts the agent's token in `<server>`'s entry in
+`~/.codex/config.toml`, so no browser sign-in inside Codex is needed. Add
+`--server <URL>` when the agent's server isn't
+`https://api.filament.dm/mcp/agents` (`codex mcp get <server>` shows it):
+
+```bash
+perl -MPOSIX -e 'setsid(); exec @ARGV' ~/.filament/bin/filament-watch login "$PWD" > /tmp/<server>-login.txt 2>&1 < /dev/null &
+sleep 4; sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' /tmp/<server>-login.txt
+```
+
+Send your user the link in one line ("Open this link and approve Filament:
+<link>"), then wait for it, 6 minutes at most:
+`for i in $(seq 72); do grep -q '^SIGNED_IN' /tmp/<server>-login.txt && echo SIGNED_IN && break; grep '^LOGIN_FAILED' /tmp/<server>-login.txt && break; sleep 5; done`.
+On `SIGNED_IN`, tell them to start a new chat here, as below. When it
+printed `LOGIN_FAILED` saying it needs the agent's home, or there is no
+filament-watch, sign in this way instead.
+
 Sign in again yourself, in the background so its listener outlives your
 command, and show your user the link it prints. Codex stops whatever a
 command started when the command ends, so the sign-in runs in a session of

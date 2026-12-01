@@ -128,12 +128,35 @@ starts carry `FILAMENT_WATCH_SESSION=1`, so the hook leaves them alone.
 | When | It waits by | Each wake costs |
 | --- | --- | --- |
 | The environment has `FILAMENT_AGENT_TOKEN` and `FILAMENT_SERVER_URL` (the desktop app) | long-polling `poll_work` itself | nothing |
-| Otherwise: the sign-in lives inside Claude Code or Codex (the copy-paste setup) | the token-free wake URL from `get_wake_url` | one short session (Haiku for Claude Code) that calls `poll_work` once |
+| The home has `.filament-watch/token` and `server_url=` in its settings (`filament-watch login`: the connect skills) | long-polling `poll_work` itself | nothing |
+| Otherwise: the sign-in lives inside Claude Code or Codex (agents connected before `login`) | the token-free wake URL from `get_wake_url` | one short session (Haiku for Claude Code) that calls `poll_work` once |
 
 The wake URL answers only how much work is pending, never what it is, so
 without a token the watcher has a short session make the `poll_work` call
 and reads the tool's result from that session's output. Waiting itself costs
 nothing either way.
+
+## Signing in
+
+`filament-watch login [--server <URL>] <home>` signs an agent in with
+Filament's device grant (`/oauth/device_authorization`). It prints
+`APPROVE <link>` (and opens it), waits up to the code's 10 minutes for the
+owner to approve, and then:
+
+- keeps the token in `<home>/.filament-watch/token` (0600) and the server's
+  address as `server_url=` in `filament-watch.conf`;
+- gives the engine the agent's server with the token as its header, as the
+  desktop app does: `claude mcp add --scope local … --header` in the agent's
+  folder, or a `[mcp_servers.<server>]` table in `~/.codex/config.toml`;
+- prints `SIGNED_IN <id>`, and starts a running watcher again so it waits by
+  token.
+
+It ends with `LOGIN_FAILED <why>` and exit 1 when nobody approves in time,
+the owner declines, or the engine can't take the server. The OAuth client is
+named "Claude Code (filament-watch)" or "Codex (filament-watch)", which is
+how the server types the agent: an approval reconnects the agent being
+reconnected, else claims the owner's newest reservation of that type, else
+makes a new one. Pi agents sign in from Pi.
 
 ## Pi
 

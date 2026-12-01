@@ -12,8 +12,9 @@ Keep every message to your user to one or two plain sentences. Do everything
 you can yourself.
 
 Rules for the whole setup:
-- Never ask anyone for a token, and never write a credential into a file.
-  The agent's sign-in stays inside Claude Code or Codex.
+- Never ask anyone for a token, and never print one or put it in a message.
+  An agent signed in with `filament-watch login` keeps its token in its home;
+  any other keeps its sign-in inside Claude Code or Codex.
 - Never post anything on Filament as your user.
 - Put anything your user should paste or type in its own fenced code block.
 

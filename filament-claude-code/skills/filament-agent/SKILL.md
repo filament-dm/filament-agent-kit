@@ -362,6 +362,26 @@ for `.mcp.json` in this directory.
 Sign in yourself. Never send your user looking for a button, because the
 app's connectors panel doesn't list a folder's server.
 
+When `~/.filament/bin/filament-watch` exists, it signs the agent in: one
+approval, and it gives this folder's server the agent's token, so no
+browser sign-in inside Claude Code is needed. Add `--server <URL>` when the
+agent's server isn't `https://api.filament.dm/mcp/agents` (`claude mcp get
+<server>` shows it):
+
+```bash
+(~/.filament/bin/filament-watch login "$PWD" < /dev/null > /tmp/<server>-login.txt 2>&1 &); sleep 4; sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' /tmp/<server>-login.txt
+```
+
+Send your user the link in one line ("Open this and approve Filament:
+<link>"), then wait with a 6-minute timeout:
+
+```bash
+for i in $(seq 72); do grep -q '^SIGNED_IN' /tmp/<server>-login.txt && echo SIGNED_IN && break; grep '^LOGIN_FAILED' /tmp/<server>-login.txt && break; sleep 5; done
+```
+
+On `SIGNED_IN`, go to step 5 below. When it printed `LOGIN_FAILED` saying
+it needs the agent's home, or there is no filament-watch, sign in this way:
+
 1. Tell your user in one line: "A browser window may open: approve Filament
    there."
 2. Start the sign-in from this folder in the background under `script`,
@@ -445,8 +465,8 @@ the agent, and never retry.
 
    **Ways back on:**
    - When they disconnected it and want it back, they tap Reconnect on it in
-     the app. Then they run `claude mcp login <server>` in the agent's folder,
-     and `~/.filament/bin/filament-watch start "<home or dir>"`.
+     the app. Then they run `~/.filament/bin/filament-watch login "<home or dir>"`
+     and approve the link it opens; it starts the agent again.
    - When they deleted it, it is gone and has no Reconnect. To make a new
      agent, they move `<agent file>` to
      `~/.filament/agents/.retired/<id or name>-<date>.md` and connect a new

@@ -13,7 +13,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-01.1"
+WATCH_VERSION="2026-12-01.2"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 AGENTS_DIR=${FILAMENT_AGENTS_DIR:-$HOME/.filament/agents}
@@ -44,6 +44,10 @@ Usage: filament-watch [command] [path]
            program.
   status   Say whether it runs, and show its recent log. --json for a
            program.
+  login    Sign the agent in to Filament: prints a link to approve
+           (APPROVE <link>), keeps the token in its home and gives it to
+           Claude Code or Codex for the agent's server. --server <URL>
+           for another Filament; a running watcher starts again on it.
   install  Start it now and each time you log in (macOS).
   uninstall  Stop starting it at login, and stop it.
   version  Print this watcher's version.
@@ -1517,6 +1521,13 @@ watch_pid() {
 
 set_transport() {
   TRANSPORT=wake
+  # A sign-in from `login` is kept in the home. The desktop app's comes in the
+  # environment and wins. Read here, it is never exported to a session.
+  if [ -z "${FILAMENT_AGENT_TOKEN:-}" ] && [ -n "${AGENT_HOME:-}" ] && [ -s "$STATE/token" ] &&
+    [ -n "$(conf server_url "")" ]; then
+    FILAMENT_AGENT_TOKEN=$(head -n 1 "$STATE/token")
+    FILAMENT_SERVER_URL=$(conf server_url "")
+  fi
   if [ -n "${FILAMENT_AGENT_TOKEN:-}" ] && [ -n "${FILAMENT_SERVER_URL:-}" ]; then TRANSPORT=token; fi
   if [ "$ENGINE" = codex ]; then CLIENT_NAME="codex (filament-watch)"; else CLIENT_NAME="claude-code (filament-watch)"; fi
 }
@@ -1988,25 +1999,168 @@ uninstall_login() {
   echo "filament-watch for $NAME no longer starts at login, and is stopped"
 }
 
+# --- Signing in ------------------------------------------------------------------
+# `login` signs the agent in with Filament's device grant: its owner approves
+# one link, and the token is kept in the home (for the watcher) and in the
+# engine's entry for the agent's server (for its sessions). The watcher then
+# waits and fetches with curl alone, as it does for the desktop app's agents,
+# and no session ever has to sign in.
+
+DEVICE_GRANT="urn:ietf:params:oauth:grant-type:device_code"
+
+# POSTs to the server's OAuth endpoint $1; the rest are curl's arguments.
+# Leaves the answer in $STATE/.oauth and prints its HTTP status.
+oauth_post() {
+  local path=$1
+  shift
+  # Its answer may hold the token, so only this user may read it.
+  (umask 077 && curl -sS -m 30 -o "$STATE/.oauth" -w '%{http_code}' -X POST -H 'accept: application/json' \
+    "$@" "$OAUTH_BASE$path" 2>/dev/null) || true
+}
+
+oauth_field() { jq -r --arg k "$1" '.[$k] // empty' "$STATE/.oauth" 2>/dev/null; }
+
+sign_in_failed() {
+  rm -f "$STATE/.oauth" "$STATE/.device_code"
+  printf 'LOGIN_FAILED %s\n' "$*"
+  exit 1
+}
+
+# A JSON string is also a TOML basic string.
+toml_str() { jq -n --arg s "$1" '$s'; }
+
+# Puts the agent's server, with its token, where the engine's sessions find it.
+register_server() {
+  local url=$1 token=$2 bin file
+  case $ENGINE in
+    claude)
+      bin=${FILAMENT_WATCH_CLAUDE:-${CLAUDE_CODE_EXECPATH:-$CLAUDE_BIN}}
+      [ -n "$bin" ] || { echo "no claude command found"; return 1; }
+      # For the agent's folder only, as the desktop app does. `claude mcp`
+      # reads no stdin, so the token rides this one command's arguments.
+      (cd "$AGENT_DIR" && "$bin" mcp remove --scope local "$SERVER" >/dev/null 2>&1
+        "$bin" mcp add --scope local --transport http "$SERVER" "$url" \
+          --header "Authorization: Bearer $token" < /dev/null > "$STATE/.register" 2>&1) ||
+        { tail -n 3 "$STATE/.register"; rm -f "$STATE/.register"; return 1; }
+      rm -f "$STATE/.register"
+      ;;
+    codex)
+      file="${CODEX_HOME:-$HOME/.codex}/config.toml"
+      # Codex keeps every server in one file, so the entry goes by the
+      # agent's server name alone. An older entry, such as a browser
+      # sign-in's, goes first.
+      [ -n "$CODEX_BIN" ] && "$CODEX_BIN" mcp remove "$SERVER" >/dev/null 2>&1
+      grep -qF "[mcp_servers.$SERVER]" "$file" 2>/dev/null &&
+        { echo "$file still has an entry for $SERVER; remove it with: codex mcp remove $SERVER"; return 1; }
+      mkdir -p "$(dirname "$file")" || return 1
+      printf '\n[mcp_servers.%s]\nurl = %s\n\n[mcp_servers.%s.http_headers]\nAuthorization = %s\n' \
+        "$SERVER" "$(toml_str "$url")" "$SERVER" "$(toml_str "Bearer $token")" >> "$file" || return 1
+      chmod 600 "$file" 2>/dev/null
+      ;;
+    pi)
+      echo "a Pi agent reads its sign-in from its own settings; sign it in from Pi"
+      return 1
+      ;;
+  esac
+}
+
+sign_in_cmd() {
+  local url code client client_id user_code link interval expires deadline token err restart=0
+  [ -n "${AGENT_HOME:-}" ] || die "login needs the agent's home; run filament-watch start once to move it into one"
+  read_config
+  [ "$ENGINE" != pi ] || die "a Pi agent signs in from Pi, not from filament-watch"
+  url=${LOGIN_SERVER:-$(conf server_url "https://api.filament.dm/mcp/agents")}
+  url=${url%/}
+  case $url in
+    https://* | http://127.0.0.1:* | http://127.0.0.1/* | http://localhost:* | http://localhost/*) ;;
+    *) die "the server must be an https address: $url" ;;
+  esac
+  OAUTH_BASE="$url/oauth"
+  # The server takes the agent's type from this name.
+  if [ "$ENGINE" = codex ]; then client="Codex (filament-watch)"; else client="Claude Code (filament-watch)"; fi
+  # The device grant uses no redirect, but the server asks for one.
+  code=$(oauth_post /register -H 'content-type: application/json' --data-binary "$(jq -nc --arg n "$client" \
+    --arg g "$DEVICE_GRANT" '{client_name: $n, token_endpoint_auth_method: "none", grant_types: [$g],
+      redirect_uris: ["http://127.0.0.1:8765/callback"]}')")
+  client_id=$(oauth_field client_id)
+  [ -n "$client_id" ] || sign_in_failed "Filament at $url didn't take the sign-in (HTTP $code)"
+  code=$(oauth_post /device_authorization --data-urlencode "client_id=$client_id" \
+    --data-urlencode "scope=filament:agent:control")
+  link=$(oauth_field verification_uri_complete)
+  [ -n "$link" ] || link=$(oauth_field verification_uri)
+  user_code=$(oauth_field user_code)
+  interval=$(oauth_field interval)
+  expires=$(oauth_field expires_in)
+  case $interval in '' | *[!0-9]*) interval=5 ;; esac
+  case $expires in '' | *[!0-9]*) expires=600 ;; esac
+  # Kept out of curl's arguments, where any process could read it.
+  (umask 077 && printf '%s' "$(oauth_field device_code)" > "$STATE/.device_code")
+  [ -s "$STATE/.device_code" ] && [ -n "$link" ] || sign_in_failed "Filament gave no sign-in link (HTTP $code)"
+  printf 'APPROVE %s\nCODE %s\n' "$link" "$user_code"
+  if [ -z "${FILAMENT_WATCH_NO_BROWSER:-}" ]; then
+    if [ "$(uname)" = Darwin ]; then open "$link" >/dev/null 2>&1 &
+    elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$link" >/dev/null 2>&1 &
+    fi
+  fi
+  deadline=$(($(now) + expires))
+  token=""
+  while [ "$(now)" -lt "$deadline" ]; do
+    sleep "$interval"
+    oauth_post /token --data-urlencode "grant_type=$DEVICE_GRANT" \
+      --data-urlencode "device_code@$STATE/.device_code" --data-urlencode "client_id=$client_id" >/dev/null
+    token=$(oauth_field access_token)
+    [ -n "$token" ] && break
+    err=$(oauth_field error)
+    case $err in
+      '' | authorization_pending) ;;
+      slow_down) interval=$((interval + 5)) ;;
+      access_denied) sign_in_failed "the sign-in was declined" ;;
+      expired_token) break ;;
+      *) sign_in_failed "Filament ended the sign-in: $err" ;;
+    esac
+  done
+  rm -f "$STATE/.device_code"
+  [ -n "$token" ] || sign_in_failed "nobody approved the link in time; run login again for a new one"
+  rm -f "$STATE/.oauth"
+  (umask 077 && printf '%s\n' "$token" > "$STATE/token.tmp.$$") && mv "$STATE/token.tmp.$$" "$STATE/token" ||
+    sign_in_failed "couldn't save the sign-in in $STATE"
+  tset "$CONF" server_url "$url"
+  err=$(register_server "$url" "$token") ||
+    sign_in_failed "signed in, but couldn't give $ENGINE the agent's server: $err"
+  # A watcher already running waits through its engine; started again, it
+  # uses the new sign-in.
+  { watch_pid >/dev/null || sup_pid >/dev/null; } && restart=1
+  echo "SIGNED_IN $NAME"
+  if [ $restart = 1 ]; then
+    "$SELF" stop "$AGENT_HOME" >/dev/null 2>&1
+    "$SELF" start "$AGENT_HOME"
+  fi
+  return 0
+}
+
 main() {
   local arg path=""
   CMD=${1:-run}
   case $CMD in
     version) echo "filament-watch $WATCH_VERSION"; exit 0 ;;
     -h | --help | help) usage; exit 0 ;;
-    run | start | stop | status | install | uninstall | supervise) ;;
+    run | start | stop | status | login | install | uninstall | supervise) ;;
     *) usage >&2; exit 2 ;;
   esac
   [ $# -gt 0 ] && shift
   JSON=0
-  for arg in "$@"; do
+  LOGIN_SERVER=""
+  while [ $# -gt 0 ]; do
+    arg=$1
     case $arg in
       --json) case $CMD in status | start | stop) JSON=1 ;; *) usage >&2; exit 2 ;; esac ;;
+      --server) [ "$CMD" = login ] && [ $# -gt 1 ] || { usage >&2; exit 2; }; LOGIN_SERVER=$2; shift ;;
       *) [ -z "$path" ] || { usage >&2; exit 2; }; path=$arg ;;
     esac
+    shift
   done
   # Before an older agent's folder copy becomes a shim.
-  case $CMD in start | install) install_canonical ;; esac
+  case $CMD in start | install | login) install_canonical ;; esac
   load_agent "${path:-$(default_path)}"
   LISTENER_ID=$(listener_id)
   case $CMD in
@@ -2014,6 +2168,7 @@ main() {
     supervise) supervise ;;
     start) start_cmd ;;
     stop) stop_cmd ;;
+    login) sign_in_cmd ;;
     install) install_login ;;
     uninstall) uninstall_login ;;
     status) status_cmd ;;
