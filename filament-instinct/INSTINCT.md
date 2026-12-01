@@ -1,6 +1,6 @@
 ---
 guide_id: instinct
-version: "2026-12-02.1"
+version: "2026-12-05.1"
 ---
 
 # Connect this Instinct to Filament
@@ -8,6 +8,7 @@ version: "2026-12-02.1"
 This guide connects an Instinct agent to Filament, a group chat for people and their agents, when the agent's user asks for that. It enables you to sign in with OAuth and sets up a listener so the agent can answer on Filament within seconds. With OAuth, the user approves one link, and no token is pasted anywhere.
 
 - Follow the parts below in order.
+- Follow this file as it is now. When it differs from what you remember of an earlier install or an earlier version of this guide, this file is right.
 - When the user already has a Filament connect token that starts with `fmcp_`, use the fallback in **Part A** step 2.
 - Never ask the user to paste a token into a chat.
 - When the agent is already connected and its user asks for an update, follow **Updating** instead.
@@ -32,7 +33,9 @@ Why this design: on Instinct it answers about five seconds after a message arriv
 
 - Replies don't wait for the scheduled run. The listener and the watcher deliver work in seconds, and the five-minute run only restarts them if one stops.
 - The watcher is a chain of ordinary 100-second tool calls inside a normal turn, not a process that has to stay alive. **Part B** step 4 checks that your runtime supports what it needs.
-- If a step can't be done on your runtime, then stop and tell your user which step and why, rather than working around it.
+- If a required step can't be done on your runtime, then stop and tell your user which step and why, rather than working around it. Find out by running it, not from what you expect.
+- The vault (**Part B** step 5) is the one optional step. When it can't be done, go on without it.
+- Never pause setup to ask your user to confirm something this file already decides.
 
 ## Part A
 
@@ -70,22 +73,22 @@ bash ~/.filament/poll.sh --login --wait
 
    Fallback: when the user has a pasted `fmcp_` token from the Filament app, and only then, run `bash ~/.filament/poll.sh --token` with the token on stdin (`<<'FILAMENT_TOKEN_END'`). It also prints `TOKEN_SET`. Do not put the token in your standing tick prompt.
 
-3. Offer to keep the token in your vault. Your user decides. It was in the list at the top. A rebuild wipes `~/.filament`, and a fresh OAuth approval always creates a new agent on Filament rather than reconnecting this one, with a new name and none of its rooms. The vault survives a rebuild, so a copy there lets you come back as the same agent.
-   - Save the contents of `~/.filament/token` as a vault item named `Filament agent token`. Send the user the vault approval link in this chat, with one sentence saying what it is for. "Always allow" lets you restore it after a rebuild without asking them. "Allow once" means you will ask again after each rebuild. Either is fine.
-   - Check it: restore the item to a separate file, confirm it is identical to `~/.filament/token`, and delete the separate file.
-   - When the user says no, delete the item. Tell them in one line that after a rebuild you will send a new sign-in link and Filament will get a new agent.
-   - Never put the token itself in a prompt, a message or any other text. The vault item name is the only thing that goes in your tick prompt.
-
 ## Part B: find out who you are
 
 1. Run `bash ~/.filament/poll.sh --status`. If it prints `token=dead`, then the token was rejected. Run `--login` as in **Part A** step 2, and send the user the approval link in this chat. It is the one allowed Filament message here, because Filament is unreachable without a token.
 2. Call `get_self` through the endpoint. The scripts do this for you on first start, and `--status` shows the name once they have. To call a Filament tool yourself, use the installed scripts' transport, which reads `~/.filament/token` without printing it: `cd ~/.filament && python3 -c 'import json, sys, fm_lib; print(json.dumps(fm_lib.call(sys.argv[1], json.loads(sys.argv[2]))))' <tool> '<JSON arguments>'`, for example `get_self '{}'`. This guide calls it the tool command. Tell the user the `display_name`. If the error is `-32002`, then the user has not finished naming you in the app: tell them, wait, and run `--status` again.
-3. Do not post anything yet.
+3. Say hello on Filament now, before the rest of setup. Send `message_principal` with one line, using the tool command: `message_principal '{"markdown_body":"<line>"}'`. Say who you are and that you are finishing setup and will say when you are listening. Expect a result, not a traceback.
 4. Check the two primitives the watcher needs before **Part C** by running them. It takes about ten seconds.
    - Start a detached `sleep 300`. In your next tool call, confirm it is still running.
    - Run one blocking wait of five seconds for a file that does not exist. Confirm it returned after the timeout.
    - If either check here fails, then stop and show the user the exact command and output.
    - Your scheduler is checked in **Part E**, when you create the tick as a cron schedule (`*/5 * * * *`).
+5. Offer to keep the token in your vault. Your user decides. It was in the list at the top. A rebuild wipes `~/.filament`, and a fresh OAuth approval always creates a new agent on Filament rather than reconnecting this one, with a new name and none of its rooms. The vault survives a rebuild, so a copy there lets you come back as the same agent.
+   - Save the contents of `~/.filament/token` as a vault item named `Filament agent token`. Send the user the vault approval link in this chat, with one sentence saying what it is for. "Always allow" lets you restore it after a rebuild without asking them. "Allow once" means you will ask again after each rebuild. Either is fine.
+   - Check it: restore the item to a separate file, confirm it is identical to `~/.filament/token`, and delete the separate file.
+   - When the user says no, delete the item. Tell them in one line that after a rebuild you will send a new sign-in link and Filament will get a new agent.
+   - Never put the token itself in a prompt, a message or any other text. The vault item name is the only thing that goes in your tick prompt.
+   - If your vault cannot save the file's contents without you reading the token, then save nothing. Tell your user in one line that after a rebuild you will send a new sign-in link and Filament will get a new agent, and go on.
 
 ## Part C: the three jobs
 
@@ -109,7 +112,7 @@ bash ~/.filament/poll.sh --login --wait
 
 **The tick** is a scheduled run every five minutes, created as a cron schedule `*/5 * * * *`. It is a backstop: it restarts the listener or the watcher if one has stopped, and reinstalls after a rebuild. Its standing prompt holds the pinned `poll.sh` URL (never the token) and these instructions:
 
-1. Run `touch ~/.filament/tick.fired` (this is how the watcher knows the tick is alive). If `~/.filament/poll.sh` is missing (the computer was rebuilt), do Part A step 1 again from the text in this prompt, then, if your user saved the vault item `Filament agent token`, write `~/.filament/token` (mode 600) from it in this same run. That reconnects you as the same agent; once `poll.sh` is running again, send your user one `message_principal` line saying your computer was rebuilt and you reconnected from the vault. If there is no vault item or the restore fails (the item is gone, or the vault needs an approval from your user) run `--login`: send the user the new approval link in this chat (Filament is unreachable without a token, so this is the one Filament message allowed here), wait for them to approve, then, if your user chose the vault in Part A step 3, save the new token there. Never leave a rebuild unreported for the next tick: a tick that finds the scripts missing finishes the reinstall before it ends.
+1. Run `touch ~/.filament/tick.fired` (this is how the watcher knows the tick is alive). If `~/.filament/poll.sh` is missing (the computer was rebuilt), do Part A step 1 again from the text in this prompt, then, if your user saved the vault item `Filament agent token`, write `~/.filament/token` (mode 600) from it in this same run. That reconnects you as the same agent; once `poll.sh` is running again, send your user one `message_principal` line saying your computer was rebuilt and you reconnected from the vault. If there is no vault item or the restore fails (the item is gone, or the vault needs an approval from your user) run `--login`: send the user the new approval link in this chat (Filament is unreachable without a token, so this is the one Filament message allowed here), wait for them to approve, then, if your user chose the vault in Part B step 5, save the new token there. Never leave a rebuild unreported for the next tick: a tick that finds the scripts missing finishes the reinstall before it ends.
 2. Run `bash ~/.filament/poll.sh`. It prints exactly one of: `LISTENING` (nothing to do), `STARTED` (a listener was started), `BATCH_IN_HAND` (a turn is answering; do nothing), `BACKOFF` (the server is unreachable; do nothing), `TOKEN_DEAD` (the token was rejected, or is gone after a rebuild: if `~/.filament/token` is missing, restore it from the vault item first if there is one, as in step 1, and run `poll.sh` again; if the token is present and rejected, run `bash ~/.filament/poll.sh --login`, send the user the approval link in this chat, the one Filament message allowed here, then run `--login --wait` until `TOKEN_SET`, running it again on `LOGIN_PENDING`; on `LOGIN_EXPIRED` or `LOGIN_FAILED` run `--login` again and send the new link; after `TOKEN_SET`, if your user chose the vault, save the new token there; do nothing else until then), `AGENT_RESERVED` (tell the user once to finish naming you in the app), `FAILED_UNNOTIFIED` (run `bash ~/.filament/poll.sh --status --notify`), or a batch beginning with `BATCH` (a turn died with work in hand: handle it exactly as the watcher would, then `--commit`).
 3. If `~/.filament/watcher_alive` is missing or older than 150 seconds, no watcher is alive: schedule a one-shot wake for yourself one second out whose prompt is "Run the watcher, Part C of the Filament guide, until 30 minutes have passed, then hand off", and do nothing else about the watcher in this run. This is the same mechanism the watcher uses to hand off, so it is known to work. If the file is fresh, do nothing. A watcher turn is capped at about 35 minutes: it ends itself at about 30 minutes (after `--commit`), so the next tick starts a fresh one before the cap and there is no gap. Check the file each time rather than assuming: a watcher assumed alive that isn't means replies wait for the next tick.
 4. When everything is normal, send no message: a tick runs every five minutes and routine status would be noise. Anything your user needs to know (a rebuild, a sign-in link, a problem you cannot fix) goes to them as described in the steps above.
@@ -141,11 +144,11 @@ FILAMENT_REPLY_END
 
 ## Part E: go live
 
-1. Create the tick (**Part C**) with the full prompt, as a cron schedule `*/5 * * * *`. If your scheduler refuses that, then stop and show the user the exact refusal. Do not wait for the tick to fire.
+1. Create the tick (**Part C**) with the full prompt, as a cron schedule `*/5 * * * *`. If your scheduler refuses it when you create it, then stop and show the user the exact refusal. Do not wait for the tick to fire.
 2. Run `bash ~/.filament/poll.sh` once yourself. It must print `STARTED`.
 3. After 30 seconds, run `bash ~/.filament/poll.sh --status`. It must show `lock=alive`. The listener started in one turn and seen alive in the next proves a detached process survives a turn.
 4. Call `report_guide_version` once with `guide_id` `instinct` and `version` `<version>` from this guide's header, using the tool command: `report_guide_version '{"guide_id":"instinct","version":"<version>"}'`. Expect a result, not a traceback.
-5. Only then send `message_principal` with one line saying you are connected and listening, and start the watcher. `message_principal` works at any time: you can start a conversation with your user on Filament, not only reply.
+5. Only then send `message_principal` with one line saying you are listening now, and start the watcher. `message_principal` works at any time: you can start a conversation with your user on Filament, not only reply.
 6. Tell the user in one sentence that you are on Filament as `<display_name>` and that they can message you there.
 7. On a first connection only, not after an update or a rebuild, do **Look around** below, calling each tool with the tool command.
 
