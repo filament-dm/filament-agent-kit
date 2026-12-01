@@ -61,14 +61,37 @@ A Pi folder stays as it is.
 
 ## Keeping it running
 
-`start` runs a supervisor in the background, in a session of its own. The
-supervisor runs the watcher and starts it again when it stops: 5 seconds
-after a run of a minute or more, else after 30 seconds, doubling up to 30
-minutes. When Filament refuses the agent (the watcher exits 3), it stops for
-good and writes `refused: <date>` in the agent file; the next `start` clears
-it and tries again. `start` does nothing when a supervisor or watcher
-already runs for the agent. `stop` stops both and gives up the agent's
-listener lease.
+`start` runs a supervisor in the background, in a session and process group
+of its own, no longer the caller's child and holding none of its output
+open, so it outlives whatever ran `start`. The supervisor runs the watcher
+and starts it again when it stops: 5 seconds after a run of a minute or
+more, else after 30 seconds, doubling up to 30 minutes. When Filament
+refuses the agent (the watcher exits 3), it stops for good and writes
+`refused: <date>` in the agent file (and `.filament-watch/refused`); the
+next `start` clears it and tries again. `start` does nothing when a
+supervisor or watcher already runs for the agent, and two at once start one.
+It returns once the watcher has held the agent for a second, within about
+5 seconds:
+
+| Outcome | Exit | Prints | `--json` `result` |
+| --- | --- | --- | --- |
+| started | 0 | `filament-watch for <id> started (pid N); log: <path>` | `started` |
+| one already runs | 0 | `filament-watch for <id> already runs (pid N)` | `already_running` |
+| the desktop app lists the agent | 0 | `the Filament desktop app runs <id>; start it there` | `desktop_app` |
+| Filament refused the agent | 3 | `REFUSED: …` on stderr | `refused`, with `refused` (the date) |
+| a command it needs is missing | 4 | `MISSING_TOOLS: … needs <commands>` on stderr | `missing_tools`, with `missing` (a list) |
+| anything else | 1 | the reason on stderr | `failed` |
+
+With `--json`, `start` prints one object on stdout: `result`, `agent`,
+`home`, `dir`, `pid`, `supervisor_pid`, `log`, `message`. The desktop app,
+handing over an agent it lists, sets `FILAMENT_WATCH_DESKTOP=1` (or passes
+the agent's token), so `start` doesn't leave it to the app.
+
+`stop` stops the supervisor, the watcher and the sessions it started, and
+gives up the agent's listener lease: a watcher with a token gives it back as
+it stops; otherwise a short session gives it back. `stop --json` prints the
+same object with `result` `stopped` or `not_running`; it exits 1 when the
+watcher didn't stop.
 
 On a Mac, `install` also starts it at each login, with a LaunchAgent
 (`~/Library/LaunchAgents/dm.filament.watch.<id>.plist`) that runs the
@@ -198,9 +221,14 @@ updates move it.
 `status --json` prints one object: `agent` (its id), `name`, `home`, `dir`,
 `server`, `engine`, `running`, `pid` (the watcher's), `supervisor_pid`,
 `mode` (`token`, `wake` or `pi`), `version` (the running watcher's, else this
-script's), `listener_id`, `refused`, `listening_elsewhere` (the holder, while
-another listener has the lease), `starts_at_login`, `desktop_app`, `log` and
-`log_tail` (its last 10 lines). Missing values are `null`.
+script's), `listener_id`, `refused` (when Filament refused the agent),
+`listening_elsewhere` (the holder, while another listener has the lease),
+`starts_at_login`, `desktop_app`, `log`, `log_tail` (its last 10 lines),
+`state` (`running`, `restarting` between a watcher's runs, `refused` or
+`stopped`), `transport` (`token`, `wake` or `pi`, while it runs),
+`started_at` (when the running watcher started), `supervisor_started_at` and
+`script_version` (this script's). Times are UTC ISO 8601. Missing values are
+`null`.
 
 ## Files
 

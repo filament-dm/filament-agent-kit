@@ -931,7 +931,17 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(set(status), {
             "agent", "name", "home", "dir", "server", "engine", "running", "pid", "supervisor_pid",
             "mode", "version", "listener_id", "refused", "listening_elsewhere", "starts_at_login",
-            "desktop_app", "log", "log_tail"})
+            "desktop_app", "log", "log_tail", "state", "transport", "started_at",
+            "supervisor_started_at", "script_version"})
+        self.assertEqual(stopped["state"], "stopped")
+        self.assertIsNone(stopped["transport"])
+        self.assertIsNone(stopped["started_at"])
+        self.assertEqual(status["state"], "running")
+        self.assertEqual(status["transport"], "token")
+        self.assertRegex(status["started_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertRegex(status["supervisor_started_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(status["script_version"], status["version"])
+        self.assertRegex(status["listener_id"], r"^fw:.+:abcd1234$")
         self.assertEqual(status["agent"], "abcd1234")
         self.assertEqual(status["name"], "Tester")
         self.assertEqual(status["home"], str(home))
@@ -1042,10 +1052,142 @@ class WatchTests(unittest.TestCase):
             self.run_watch(env, "status", "--json").stdout)["supervisor_pid"]))
         status = json.loads(self.run_watch(env, "status", "--json").stdout)
         self.assertRegex(status["refused"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(status["state"], "refused")
         self.assertFalse(status["running"])
         # The next start tries again.
         self.run_watch({**env, "FILAMENT_AGENT_TOKEN": "fmcp_testtoken"}, "start")
         self.assertNotIn("refused:", agent_file.read_text())
+
+    # --- What the desktop app relies on (start, stop, status --json) ------------
+
+    def desktop_env(self):
+        env = {**self.token_env()}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        return env
+
+    def test_start_and_stop_json_say_what_happened(self):
+        home = self.use_home()
+        env = self.desktop_env()
+        began = time.time()
+        proc = self.run_watch(env, "start", "--json", str(home))
+        self.addCleanup(lambda: self.run_watch(env, "stop", str(home)))
+        self.assertLess(time.time() - began, 10)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        started = json.loads(proc.stdout)
+        self.assertEqual(started["result"], "started")
+        self.assertEqual(started["agent"], "abcd1234")
+        self.assertEqual(started["home"], str(home))
+        self.assertIsInstance(started["pid"], int)
+        self.assertIsInstance(started["supervisor_pid"], int)
+        self.assertEqual(started["log"], str(home / ".filament-watch/log"))
+        again = self.run_watch(env, "start", "--json", str(home))
+        self.assertEqual(again.returncode, 0)
+        self.assertEqual(json.loads(again.stdout)["result"], "already_running")
+        self.assertEqual(json.loads(again.stdout)["pid"], started["pid"])
+        stopped = self.run_watch(env, "stop", "--json", str(home))
+        self.assertEqual(json.loads(stopped.stdout)["result"], "stopped", stopped.stderr)
+        self.assertIsNone(json.loads(stopped.stdout)["pid"])
+        self.assertEqual(json.loads(self.run_watch(env, "stop", "--json", str(home)).stdout)["result"], "not_running")
+
+    def test_start_detaches_from_its_caller(self):
+        home = self.use_home()
+        env = self.desktop_env()
+        proc = self.run_watch(env, "start", "--json", str(home))
+        self.addCleanup(lambda: self.run_watch(env, "stop", str(home)))
+        supervisor = json.loads(proc.stdout)["supervisor_pid"]
+        # A session and process group of its own, and no longer anyone's child.
+        self.assertNotEqual(os.getsid(supervisor), os.getsid(0))
+        self.assertEqual(os.getpgid(supervisor), supervisor)
+        ppid = subprocess.run(["ps", "-o", "ppid=", "-p", str(supervisor)], capture_output=True, text=True).stdout.strip()
+        self.assertNotIn(ppid, ("", str(os.getpid())))
+
+    def test_two_starts_at_once_run_one_supervisor(self):
+        home = self.use_home()
+        env = self.desktop_env()
+        procs = [subprocess.Popen([BASH, str(self.watch), "start", "--json", str(home)], env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+        self.addCleanup(lambda: self.run_watch(env, "stop", str(home)))
+        results = sorted(json.loads(p.communicate(timeout=60)[0])["result"] for p in procs)
+        self.assertEqual(results, ["already_running", "started"])
+        time.sleep(2)
+        supervisors = subprocess.run(["pgrep", "-f", f"supervise {home}"], capture_output=True, text=True).stdout.split()
+        self.assertEqual(len(supervisors), 1, supervisors)
+
+    def test_start_says_a_refused_agent_is_refused(self):
+        home = self.use_home()
+        env = {**self.desktop_env(), "FILAMENT_AGENT_TOKEN": "fmcp_revoked"}
+        proc = self.run_watch(env, "start", "--json", str(home))
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        result = json.loads(proc.stdout)
+        self.assertEqual(result["result"], "refused")
+        self.assertRegex(result["refused"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        text = self.run_watch(env, "start", str(home))
+        self.assertEqual(text.returncode, 3)
+        self.assertIn("REFUSED", text.stderr)
+
+    def test_start_says_which_commands_are_missing(self):
+        home = self.use_home()
+        env = {**self.desktop_env(), "FILAMENT_WATCH_CLAUDE": str(self.fake_dir / "no-claude")}
+        (home / "filament-watch.conf").write_text("agent=abcd1234\nserver=filament-tester\nengine=codex\n")
+        env["FILAMENT_WATCH_CODEX"] = ""
+        env["PATH"] = "/usr/bin:/bin"
+        proc = self.run_watch(env, "start", "--json", str(home))
+        if shutil.which("codex", path=env["PATH"]):
+            self.skipTest("codex is in /usr/bin")
+        self.assertEqual(proc.returncode, 4, proc.stderr)
+        result = json.loads(proc.stdout)
+        self.assertEqual(result["result"], "missing_tools")
+        self.assertIn("codex", result["missing"])
+        text = self.run_watch(env, "start", str(home))
+        self.assertEqual(text.returncode, 4)
+        self.assertIn("MISSING_TOOLS:", text.stderr)
+        self.assertFalse((home / ".filament-watch/supervisor").exists())
+
+    def test_stop_stops_the_agents_sessions(self):
+        home = self.use_home()
+        env = {**self.desktop_env(), "FAKE_WORK_SECONDS": "60"}
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch(env, "start", str(home))
+        runs = home / ".filament-watch/runs"
+        self.assertTrue(self.wait_for(lambda: list(runs.glob("*.pid"))), (home / ".filament-watch/log").read_text())
+        (pidfile,) = list(runs.glob("*.pid"))
+        self.assertTrue(self.wait_for(lambda: pidfile.read_text().strip()))
+        session = int(pidfile.read_text())
+        self.assertIn("stopped", self.run_watch(env, "stop", str(home)).stdout)
+
+        def gone():
+            try:
+                os.kill(session, 0)
+                return False
+            except ProcessLookupError:
+                return True
+        self.assertTrue(self.wait_for(gone))
+
+    def test_the_desktop_starts_an_agent_it_lists_from_its_own_copy(self):
+        home = self.use_home()
+        listing = Path(self.env["HOME"]) / "Library/Application Support/electron-app"
+        listing.mkdir(parents=True)
+        (listing / "local-agent-sessions.json").write_text(json.dumps([{"dir": str(self.folder), "runtime": "claude"}]))
+        copy = listing / "filament-watch/filament-watch"
+        copy.parent.mkdir()
+        shutil.copy(SCRIPT, copy)
+        env = {**self.desktop_env(), "FILAMENT_WATCH_DESKTOP": "1"}
+        env.pop("FILAMENT_AGENT_TOKEN")
+        env.pop("FILAMENT_SERVER_URL")
+        run = lambda *args: subprocess.run([BASH, str(copy), *args], env=env, cwd="/", capture_output=True,
+                                           text=True, timeout=60)
+        proc = run("start", "--json", str(home))
+        self.addCleanup(lambda: run("stop", str(home)))
+        self.assertEqual(json.loads(proc.stdout)["result"], "started", proc.stderr)
+        # The supervisor runs the canonical copy the desktop's copy installed.
+        self.assertTrue(self.canonical().exists())
+        supervisor = json.loads(proc.stdout)["supervisor_pid"]
+        command = subprocess.run(["ps", "-o", "command=", "-p", str(supervisor)], capture_output=True, text=True).stdout
+        self.assertIn(str(self.canonical()), command)
+        status = json.loads(run("status", "--json", str(home)).stdout)
+        self.assertEqual(status["state"], "running")
+        self.assertEqual(status["transport"], "wake")
+        self.assertIn("stopped", run("stop", str(home)).stdout)
 
     def test_start_leaves_an_agent_the_desktop_app_runs_to_it(self):
         listing = Path(self.env["HOME"]) / "Library/Application Support/electron-app"

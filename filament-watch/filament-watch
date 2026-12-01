@@ -39,8 +39,9 @@ Usage: filament-watch [command] [path]
 
   run      Watch in the foreground; Ctrl-C stops it. The default.
   start    Watch in the background, started again when it stops; does
-           nothing when one already runs.
-  stop     Stop the background watcher.
+           nothing when one already runs. --json for a program.
+  stop     Stop the background watcher and its sessions. --json for a
+           program.
   status   Say whether it runs, and show its recent log. --json for a
            program.
   install  Start it now and each time you log in (macOS).
@@ -51,6 +52,9 @@ Usage: filament-watch [command] [path]
 in, or an older agent's folder; by default the folder of a folder's copy,
 else the current folder. Its settings are in filament-watch.conf and its
 state, such as its log, in .filament-watch/, both in its home.
+
+start exits 0 when it started or one already runs, 3 when Filament refused
+the agent, 4 when a command it needs is missing, 1 on any other failure.
 EOF
 }
 
@@ -648,7 +652,7 @@ release_lease() {
   [ "$ENGINE" = pi ] && return 0
   args=$(jq -nc --arg l "$LISTENER_ID" '{listener_id: $l, release_listener: true, wait_seconds: 0}')
   if [ "$TRANSPORT" = token ]; then
-    mcp_tool poll_work "$args" 30
+    mcp_tool poll_work "$args" "${1:-30}"
   else
     fetch_tool poll_work "$args"
   fi
@@ -1353,6 +1357,11 @@ shutdown() {
     ps -p "$pid" -o command= 2>/dev/null | grep -q "$(basename "$(engine_bin)")" &&
       kill "$pid" 2>/dev/null
   done
+  # With a token it gives its lease back itself, so the agent's next listener
+  # need not wait for it to run out. `stop` gives back a wake-mode one.
+  if [ "${1:-0}" != 3 ] && [ "${TRANSPORT:-}" = token ] && [ "$ENGINE" != pi ]; then
+    release_lease 5 >/dev/null 2>&1 && touch "$STATE/released"
+  fi
   rm -rf "$STATE/lock"
   rm -f "$STATE/run-info"
   exit "${1:-0}"
@@ -1443,6 +1452,7 @@ watch_loop() {
   set_transport
   [ -n "$(engine_bin)" ] || die "no $ENGINE command found"
   acquire_lock
+  rm -f "$STATE/released"
   [ -t 2 ] && LOG_TEE=1
   trap shutdown TERM INT
   CURSOR=$(cat "$STATE/cursor" 2>/dev/null)
@@ -1565,12 +1575,21 @@ supervise() {
   restart=${restart:-5}
   next=$(printf '%s' "${FILAMENT_WATCH_BACKOFF_S:-30}" | tr -cd 0-9)
   next=${next:-30}
-  if ! mkdir "$STATE/supervisor" 2>/dev/null; then
-    is_watcher "$(cat "$STATE/supervisor/pid" 2>/dev/null)" && die "a supervisor for $NAME already runs"
+  local old tries=0
+  while ! mkdir "$STATE/supervisor" 2>/dev/null; do
+    old=$(cat "$STATE/supervisor/pid" 2>/dev/null)
+    is_watcher "$old" && die "a supervisor for $NAME already runs (pid $old)"
+    # No pid yet: another supervisor may be between its mkdir and its pid.
+    if [ -z "$old" ] && [ -z "$(find "$STATE/supervisor" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+      tries=$((tries + 1))
+      [ $tries -lt 5 ] || die "another supervisor for $NAME is starting"
+      sleep 1
+      continue
+    fi
     rm -rf "$STATE/supervisor"
-    mkdir "$STATE/supervisor" || die "can't write $STATE/supervisor"
-  fi
+  done
   echo $$ > "$STATE/supervisor/pid"
+  date -u +%Y-%m-%dT%H:%M:%SZ > "$STATE/supervisor/started"
   trap 'STOPPING=1; [ -n "$RUN_PID" ] && kill "$RUN_PID" 2>/dev/null; [ -n "$PAUSE_PID" ] && kill "$PAUSE_PID" 2>/dev/null' TERM INT
   while [ -z "$STOPPING" ]; do
     started=$(now)
@@ -1586,7 +1605,8 @@ supervise() {
     RUN_PID=""
     [ -n "$STOPPING" ] && break
     if [ "$rc" = 3 ]; then
-      [ -n "$AGENT_FILE" ] && set_field "$AGENT_FILE" refused "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      date -u +%Y-%m-%dT%H:%M:%SZ > "$STATE/refused"
+      [ -n "$AGENT_FILE" ] && set_field "$AGENT_FILE" refused "$(cat "$STATE/refused")"
       log "Filament refused this agent; it stays stopped until filament-watch start"
       break
     fi
@@ -1610,55 +1630,144 @@ supervise() {
   exit 0
 }
 
-# Starts the supervisor in the background, in a session of its own (a Codex
-# command's processes end with it otherwise). Prints how it went.
+# Starts the supervisor in the background, in a session and process group of
+# its own and no longer the caller's child, so it outlives whatever ran
+# `start` (a Codex command's processes end with it otherwise, and the desktop
+# app's with the app). It holds none of the caller's output open. Prints how
+# it went.
 start_bg() {
   if command -v perl >/dev/null 2>&1; then
-    nohup perl -MPOSIX -e 'setsid(); exec @ARGV' "$BASH" "$(runner)" supervise "$(target)" \
+    nohup perl -MPOSIX -e 'exit if fork; setsid(); exec @ARGV' "$BASH" "$(runner)" supervise "$(target)" \
       >> "$STATE/log" 2>&1 < /dev/null &
+  elif command -v setsid >/dev/null 2>&1; then
+    nohup setsid "$BASH" "$(runner)" supervise "$(target)" >> "$STATE/log" 2>&1 < /dev/null &
   else
     nohup "$BASH" "$(runner)" supervise "$(target)" >> "$STATE/log" 2>&1 < /dev/null &
   fi
   if came_up 5; then
-    echo "filament-watch for $NAME started (pid $(watch_pid)); log: $STATE/log"
+    say_started started "filament-watch for $NAME started (pid $(watch_pid)); log: $STATE/log"
     return 0
   fi
   tail -n 5 "$STATE/log" >&2
   return 1
 }
 
+# A string as JSON.
+jstr() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr -d '\000-\037')"; }
+jnum() { case $1 in '' | *[!0-9]*) printf null ;; *) printf '%s' "$1" ;; esac; }
+
+# What `start` and `stop` print: a line for a person, or with --json one
+# object for a program: {result, agent, home, dir, pid, supervisor_pid, log,
+# message} and, when it applies, refused or missing.
+say_started() {
+  local result=$1 message=$2 extra=${3:-}
+  if [ "$JSON" != 1 ]; then
+    printf '%s\n' "$message"
+    return 0
+  fi
+  printf '{"result":%s,"agent":%s,"home":%s,"dir":%s,"pid":%s,"supervisor_pid":%s,"log":%s,"message":%s%s}\n' \
+    "$(jstr "$result")" "$(jstr "$NAME")" "$([ -n "$AGENT_HOME" ] && jstr "$AGENT_HOME" || printf null)" \
+    "$(jstr "$AGENT_DIR")" "$(jnum "$(watch_pid)")" "$(jnum "$(sup_pid)")" "$(jstr "$STATE/log")" \
+    "$(jstr "$message")" "$extra"
+}
+
+# The commands the watcher needs for this agent's engine, missing here.
+missing_tools() {
+  local missing="" t
+  read_config
+  if [ "$ENGINE" = pi ]; then
+    [ -n "${FILAMENT_WATCH_PI:-$(command -v pi || true)}" ] || missing="pi"
+  else
+    for t in jq curl; do command -v "$t" >/dev/null 2>&1 || missing="$missing $t"; done
+    [ -n "$(engine_bin)" ] || missing="$missing $ENGINE"
+  fi
+  printf '%s' "${missing# }"
+}
+
+# One `start` at a time per agent, so two at once start one supervisor and
+# the second says it already runs.
+start_lock() {
+  local tries=0
+  while ! mkdir "$STATE/starting" 2>/dev/null; do
+    if [ -n "$(find "$STATE/starting" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+      rm -rf "$STATE/starting"
+      continue
+    fi
+    tries=$((tries + 1))
+    [ $tries -lt 15 ] || return 1
+    sleep 1
+  done
+  trap 'rm -rf "$STATE/starting"' EXIT
+}
+
 start_cmd() {
-  local pid
+  local pid missing refused
+  start_lock || start_failed 1 failed "another start for $NAME is still going; try again"
   if pid=$(watch_pid) || pid=$(sup_pid); then
-    echo "filament-watch for $NAME already runs (pid $pid)"
+    say_started already_running "filament-watch for $NAME already runs (pid $pid)"
     return 0
   fi
-  if [ -z "${FILAMENT_AGENT_TOKEN:-}" ] && desktop_app_runs; then
-    echo "the Filament desktop app runs $NAME; start it there"
+  # The desktop app says it hands the agent over with FILAMENT_WATCH_DESKTOP=1
+  # (or by passing the agent's token).
+  if [ -z "${FILAMENT_AGENT_TOKEN:-}" ] && [ -z "${FILAMENT_WATCH_DESKTOP:-}" ] && desktop_app_runs; then
+    say_started desktop_app "the Filament desktop app runs $NAME; start it there"
     return 0
   fi
+  missing=$(missing_tools)
+  # shellcheck disable=SC2086
+  [ -z "$missing" ] || start_failed 4 missing_tools "MISSING_TOOLS: filament-watch for $NAME needs $missing" \
+    ",\"missing\":[$(printf '%s\n' $missing | sed 's/.*/"&"/' | paste -sd, -)]"
   # An older agent's login item names the folder's state, which moves with
   # it: installing again moves both.
   if [ -z "$AGENT_HOME" ] && login_ours; then
-    install_login
+    if [ "$JSON" = 1 ]; then
+      install_login >&2 || exit 1
+      say_started started "filament-watch for $NAME started; log: $STATE/log"
+    else
+      install_login
+    fi
     return
   fi
   move_into_home
   install_canonical
+  # A refused agent is tried again: its owner may have reconnected it.
   [ -n "$AGENT_FILE" ] && grep -q '^refused:' "$AGENT_FILE" && drop_field "$AGENT_FILE" refused
-  start_bg || { stop_and_wait; die "it stopped right away"; }
+  rm -f "$STATE/refused"
+  start_bg && return 0
+  stop_and_wait
+  refused=$(cat "$STATE/refused" 2>/dev/null)
+  [ -z "$refused" ] || start_failed 3 refused \
+    "REFUSED: Filament refused $NAME's sign-in, or it was deleted or disconnected" ",\"refused\":$(jstr "$refused")"
+  start_failed 1 failed "filament-watch for $NAME stopped right away; see $STATE/log"
+}
+
+# Says why `start` didn't start it (on stderr, or as JSON on stdout) and
+# exits with $1.
+start_failed() {
+  local code=$1
+  shift
+  if [ "$JSON" = 1 ]; then say_started "$@"; else printf 'filament-watch: %s\n' "$2" >&2; fi
+  exit "$code"
 }
 
 stop_cmd() {
+  local mode
   if ! watch_pid >/dev/null && ! sup_pid >/dev/null; then
-    echo "filament-watch for $NAME isn't running"
+    say_started not_running "filament-watch for $NAME isn't running"
     return 0
   fi
-  stop_and_wait || die "it didn't stop; try again"
-  echo "stopped filament-watch for $NAME"
-  read_config
-  set_transport
-  release_lease >/dev/null 2>&1
+  mode=$(tget "$STATE/run-info" mode)
+  rm -f "$STATE/released"
+  stop_and_wait || start_failed 1 failed "filament-watch for $NAME didn't stop; try again"
+  # A watcher with a token gave its lease back as it stopped; otherwise a
+  # short session gives it back here. Pi's package gives back its own.
+  if [ ! -f "$STATE/released" ] && [ "$mode" != pi ]; then
+    read_config
+    set_transport
+    release_lease >/dev/null 2>&1
+  fi
+  rm -f "$STATE/released"
+  say_started stopped "stopped filament-watch for $NAME"
   return 0
 }
 
@@ -1667,15 +1776,24 @@ agent_title() {
 }
 
 status_cmd() {
-  local pid spid mode="" version="" listener="" refused="" elsewhere=null login=false desktop=false
+  local pid spid mode="" version="" listener="" started="" sup_started="" refused="" state
+  local elsewhere=null login=false desktop=false
   pid=$(watch_pid) || pid=""
   spid=$(sup_pid) || spid=""
   if [ -n "$pid" ]; then
     mode=$(tget "$STATE/run-info" mode)
     version=$(tget "$STATE/run-info" version)
     listener=$(tget "$STATE/run-info" listener_id)
+    started=$(tget "$STATE/run-info" started)
   fi
+  [ -n "$spid" ] && sup_started=$(cat "$STATE/supervisor/started" 2>/dev/null)
   [ -n "$AGENT_FILE" ] && [ -f "$AGENT_FILE" ] && refused=$(field "$AGENT_FILE" refused)
+  [ -n "$refused" ] || refused=$(cat "$STATE/refused" 2>/dev/null)
+  if [ -n "$pid" ]; then state=running
+  elif [ -n "$spid" ]; then state=restarting
+  elif [ -n "$refused" ]; then state=refused
+  else state=stopped
+  fi
   [ -n "$pid" ] && [ -f "$STATE/elsewhere" ] && elsewhere=$(jq -c . "$STATE/elsewhere" 2>/dev/null || echo null)
   login_ours && login=true
   desktop_app_runs && desktop=true
@@ -1686,14 +1804,18 @@ status_cmd() {
       --arg pid "$pid" --arg spid "$spid" --arg mode "$mode" --arg version "${version:-$WATCH_VERSION}" \
       --arg listener "${listener:-$LISTENER_ID}" --arg refused "$refused" --argjson elsewhere "${elsewhere:-null}" \
       --argjson login "$login" --argjson desktop "$desktop" --arg log "$STATE/log" \
-      --arg tail "$(tail -n 10 "$STATE/log" 2>/dev/null)" '
+      --arg tail "$(tail -n 10 "$STATE/log" 2>/dev/null)" --arg state "$state" --arg started "$started" \
+      --arg sup_started "$sup_started" --arg script "$WATCH_VERSION" '
       def nul: if . == "" then null else . end;
       {agent: $agent, name: ($name | nul), home: ($home | nul), dir: $dir, server: $server,
        engine: $engine, running: ($pid != ""), pid: ($pid | nul | if . then tonumber else . end),
        supervisor_pid: ($spid | nul | if . then tonumber else . end), mode: ($mode | nul),
        version: $version, listener_id: $listener, refused: ($refused | nul),
        listening_elsewhere: $elsewhere, starts_at_login: $login, desktop_app: $desktop,
-       log: $log, log_tail: ($tail | split("\n") | map(select(. != "")))}'
+       log: $log, log_tail: ($tail | split("\n") | map(select(. != ""))),
+       state: $state, transport: ($mode | nul),
+       started_at: ($started | nul | if . then (tonumber | todate) else . end),
+       supervisor_started_at: ($sup_started | nul), script_version: $script}'
     return 0
   fi
   if [ -n "$pid" ]; then echo "running (pid $pid)"; else echo "not running"; fi
@@ -1789,6 +1911,7 @@ install_login() {
   fi
   install_canonical
   [ -n "$AGENT_FILE" ] && grep -q '^refused:' "$AGENT_FILE" && drop_field "$AGENT_FILE" refused
+  rm -f "$STATE/refused"
   plist=$(login_plist)
   [ -f "$plist" ] && ! login_ours &&
     die "another folder's agent named $NAME already starts at login ($plist); run filament-watch uninstall in that folder first"
@@ -1834,11 +1957,16 @@ PLIST
   echo "NOT_AT_LOGIN: macOS wouldn't run filament-watch for $NAME from $AGENT_DIR at login. It runs now, until the computer restarts; log: $STATE/log"
 }
 
-# Whether a watcher holds the agent within `$1` seconds.
+# Whether a watcher holds the agent within `$1` seconds: the same one seen a
+# second apart, so one Filament refuses as it starts counts as not up. Gives
+# up at once when the supervisor has stopped on a refusal.
 came_up() {
-  local left=$1
+  local left=$1 pid seen=""
   while [ "$left" -gt 0 ]; do
-    watch_pid >/dev/null && return 0
+    pid=$(watch_pid) || pid=""
+    [ -n "$pid" ] && [ "$pid" = "$seen" ] && return 0
+    seen=$pid
+    [ -z "$pid" ] && [ -f "$STATE/refused" ] && return 1
     sleep 1
     left=$((left - 1))
   done
@@ -1873,7 +2001,7 @@ main() {
   JSON=0
   for arg in "$@"; do
     case $arg in
-      --json) [ "$CMD" = status ] || { usage >&2; exit 2; }; JSON=1 ;;
+      --json) case $CMD in status | start | stop) JSON=1 ;; *) usage >&2; exit 2 ;; esac ;;
       *) [ -z "$path" ] || { usage >&2; exit 2; }; path=$arg ;;
     esac
   done
