@@ -1500,6 +1500,53 @@ class PiTests(unittest.TestCase):
         self.assertFalse((home / ".pi-agent/.filament-watch").exists())
         self.assertTrue((home / ".filament-watch/lock").exists())
 
+    def test_a_pi_agents_folder_gets_a_project_pi_that_makes_pi_there_the_agent(self):
+        home = Path(self.env["FILAMENT_AGENTS_DIR"]) / "p1q2r3s4"
+        (home / ".pi-agent").mkdir(parents=True)
+        (home / "filament-agent.md").write_text(
+            f"---\nid: p1q2r3s4\nserver: filament\nengine: pi\ndir: {home}\n---\n# Pi agent\n")
+        (home / "filament-watch.conf").write_text(f"engine=pi\nagent=p1q2r3s4\nserver=filament\ndir={home}\n")
+        # The desktop app's form: the token as the server's header, and the package installed.
+        (home / ".pi-agent/mcp.json").write_text(json.dumps({"mcpServers": {"filament": {
+            "url": "https://staging.example/mcp/agents", "headers": {"Authorization": "Bearer fmcp_pi"}}}}))
+        (home / ".pi-agent/settings.json").write_text(json.dumps({"packages": ["git:github.com/filament-dm/filament-pi"]}))
+        proj = home / ".pi"
+        proj.mkdir()
+        (proj / "settings.json").write_text(json.dumps({"packages": ["npm:other"], "theme": "dark"}))
+        run = lambda *args: subprocess.run([BASH, str(SCRIPT), *args], env=self.env, capture_output=True, text=True, timeout=30)
+        run("start", str(home))
+        self.addCleanup(lambda: run("stop", str(home)))
+        self.assertTrue(self.wait_for(lambda: self.started()))
+        mcp = json.loads((proj / "mcp.json").read_text())
+        self.assertEqual(mcp["mcpServers"]["filament"]["url"], "https://staging.example/mcp/agents")
+        self.assertEqual(mcp["mcpServers"]["filament"]["headers"], {"Authorization": "Bearer fmcp_pi"})
+        self.assertEqual((proj / "mcp.json").stat().st_mode & 0o777, 0o600)
+        self.assertEqual((proj / ".gitignore").read_text(), "mcp.json\n")
+        settings = json.loads((proj / "settings.json").read_text())
+        self.assertEqual(settings["theme"], "dark")
+        self.assertEqual(sorted(settings["packages"]), ["git:github.com/filament-dm/filament-pi", "npm:other"])
+        self.assertIn(str(home / "filament-agent.md"), (proj / "APPEND_SYSTEM.md").read_text())
+        self.assertIn("Never call `poll_work`", (proj / "APPEND_SYSTEM.md").read_text())
+
+    def test_a_pi_signed_in_by_oauth_gives_its_folder_that_token(self):
+        home = Path(self.env["FILAMENT_AGENTS_DIR"]) / "p1q2r3s4"
+        (home / ".pi-agent").mkdir(parents=True)
+        (home / "filament-agent.md").write_text(
+            f"---\nid: p1q2r3s4\nserver: filament\nengine: pi\ndir: {home}\n---\n# Pi agent\n")
+        (home / "filament-watch.conf").write_text(f"engine=pi\nagent=p1q2r3s4\nserver=filament\ndir={home}\n")
+        url = "https://api.filament.dm/mcp/agents"
+        (home / ".pi-agent/mcp.json").write_text(json.dumps({"mcpServers": {"filament": {"url": url}}}))
+        (home / ".pi-agent/mcp-auth.json").write_text(json.dumps({f"mcp__filament|{url}": {"tokens": {"access_token": "fmcp_oauth"}}}))
+        (home / ".pi/APPEND_SYSTEM.md").parent.mkdir()
+        (home / ".pi/APPEND_SYSTEM.md").write_text("mine\n")
+        run = lambda *args: subprocess.run([BASH, str(SCRIPT), *args], env=self.env, capture_output=True, text=True, timeout=30)
+        run("start", str(home))
+        self.addCleanup(lambda: run("stop", str(home)))
+        self.assertTrue(self.wait_for(lambda: self.started()))
+        mcp = json.loads((home / ".pi/mcp.json").read_text())
+        self.assertEqual(mcp["mcpServers"]["filament"]["headers"], {"Authorization": "Bearer fmcp_oauth"})
+        self.assertEqual((home / ".pi/APPEND_SYSTEM.md").read_text(), "mine\n")
+
     def test_stop_stops_pi(self):
         self.watch_cmd("start")
         self.assertTrue(self.wait_for(lambda: self.started()))

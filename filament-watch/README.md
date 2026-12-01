@@ -129,8 +129,13 @@ call it as often as it likes:
   `poll_work`, `get_wake_url` or a waiter. Codex asks its user to trust the
   plugin's hook once. Sessions the watcher starts carry
   `FILAMENT_WATCH_SESSION=1`, so the hook leaves them alone.
-- **Pi:** a Pi opened on an agent's own `.pi-agent` runs `start` and never
-  listens itself (filament-pi 0.2.2).
+- **Pi:** a Pi opened on an agent's own `.pi-agent`, or started in the folder
+  a Pi agent works in, runs `start` and never listens itself (filament-pi
+  0.2.2). For the second, the watcher keeps a project `.pi/` in that folder:
+  `mcp.json` with the agent's `filament` server and token (git-ignored),
+  the Filament package in `settings.json`, and an `APPEND_SYSTEM.md` naming
+  the agent file. Pi loads it once its user trusts the folder (asked once),
+  so plain `pi` there is the agent.
 - **The desktop app** runs `start` with the agent's token. The watcher keeps
   that token in the home (`.filament-watch/token`, `server_url=`), so a
   later `start` from a terminal waits by token too, with the app closed. A

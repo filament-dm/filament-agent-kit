@@ -13,7 +13,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-01.4"
+WATCH_VERSION="2026-12-01.5"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 AGENTS_DIR=${FILAMENT_AGENTS_DIR:-$HOME/.filament/agents}
@@ -1442,11 +1442,52 @@ pi_stop_refused() {
   shutdown 3
 }
 
+# A Pi started in the agent's folder is the agent: the folder's project .pi/
+# gives it the agent's Filament server (with the token its .pi-agent signed
+# in with), the Filament package and who it is, and the package then leaves
+# listening to this watcher. Pi loads a project .pi/ once its user trusts the
+# folder, which it asks the first time. Kept current on each run; a
+# hand-written APPEND_SYSTEM.md is left alone.
+pi_project_files() {
+  local pi_dir="$AGENT_DIR/.pi-agent" proj="$AGENT_DIR/.pi" url header token packages tmp
+  url=$(jq -r '.mcpServers.filament.url // empty' "$pi_dir/mcp.json" 2>/dev/null)
+  [ -n "$url" ] || url=https://api.filament.dm/mcp/agents
+  header=$(jq -r '.mcpServers.filament.headers.Authorization // empty' "$pi_dir/mcp.json" 2>/dev/null)
+  if [ -z "$header" ]; then
+    token=$(jq -r --arg u "$url" '(.["mcp__filament|" + $u] // .[$u]).tokens.access_token // empty' \
+      "$pi_dir/mcp-auth.json" 2>/dev/null)
+    [ -n "$token" ] && header="Bearer $token"
+  fi
+  mkdir -p "$proj" && chmod 700 "$proj" || return 0
+  # The token stays out of the folder's repository, if it has one.
+  grep -qx 'mcp.json' "$proj/.gitignore" 2>/dev/null || printf 'mcp.json\n' >> "$proj/.gitignore"
+  tmp="$proj/.tmp.$$"
+  if [ -n "$header" ]; then
+    (umask 077 && { [ -s "$proj/mcp.json" ] && cat "$proj/mcp.json" || echo '{}'; } |
+      jq --arg u "$url" --arg h "$header" '.mcpServers.filament = {url: $u, headers: {Authorization: $h},
+        description: "Filament: this agent'"'"'s messaging home"}' > "$tmp") && mv -f "$tmp" "$proj/mcp.json"
+  fi
+  packages=$(jq -c '.packages // empty' "$pi_dir/settings.json" 2>/dev/null)
+  if [ -n "$packages" ]; then
+    { [ -s "$proj/settings.json" ] && cat "$proj/settings.json" || echo '{}'; } |
+      jq --argjson p "$packages" '.packages = ((.packages // []) + $p | unique)' > "$tmp" &&
+      mv -f "$tmp" "$proj/settings.json"
+  fi
+  rm -f "$tmp"
+  [ -n "$AGENT_FILE" ] && [ ! -f "$proj/APPEND_SYSTEM.md" ] && cat > "$proj/APPEND_SYSTEM.md" <<EOF2
+In this folder you are the Filament agent whose agent file is $AGENT_FILE.
+Read it with \`cat\` before you answer, unless you already have it in this session: its body is who you are and what your user has told you.
+filament-watch answers the agent's Filament work in the background. You may use the \`filament\` server's tools freely, for example to read, search or post as the agent when your user asks. Never call \`poll_work\` or \`get_wake_url\`, and never start listening: the watcher is the agent's only listener.
+EOF2
+  return 0
+}
+
 pi_loop() {
   local pi_dir="$AGENT_DIR/.pi-agent" fifo="$STATE/pi.in" base delay started ran rc cont
   local bin=${FILAMENT_WATCH_PI:-$(command -v pi || true)}
   [ -n "$bin" ] || die "no pi command found"
   [ -d "$pi_dir" ] || die "no Pi agent directory at $pi_dir"
+  pi_project_files
   base=$(printf '%s' "${FILAMENT_WATCH_PI_RESTART_S:-5}" | tr -cd 0-9)
   base=${base:-5}
   [ "$base" -gt 0 ] || base=1

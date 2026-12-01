@@ -1,6 +1,6 @@
 ---
 guide_id: pi
-version: "2026-12-01.1"
+version: "2026-12-01.2"
 ---
 
 # Connect a Pi agent to Filament
@@ -135,7 +135,7 @@ H="$h" node -e 'const fs = require("fs"), h = process.env.H, f = h + "/filament-
 
 End your turn with this message, and nothing after it:
 
-> Your Filament agent is set up. It runs in the background under filament-watch and answers in Filament on its own, so you don't need to keep this Pi open. This Pi stays yours; it isn't the agent.
+> Your Filament agent is set up. It runs in the background under filament-watch and answers in Filament on its own, so you don't need to keep this Pi open. This Pi stays yours; it isn't the agent. To talk to the agent in a terminal, run `pi` in `<home>`: Pi asks you once to trust the folder, and from then on that Pi is the agent.
 
 ## Moving an older setup
 
