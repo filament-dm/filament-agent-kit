@@ -34,6 +34,12 @@ def value(flag):
     return args[args.index(flag) + 1] if flag in args else None
 
 prompt = value("-p") or ""
+error = os.environ.get("FAKE_ERROR")
+if error and (prompt.startswith(("/filament:filament-agent ", "/filament-agent "))
+              or (value("--output-format") == "json" and "steering dispatcher" not in prompt)):
+    # Claude Code reports a failure such as a lost login on stdout, not stderr.
+    print(json.dumps({"type": "result", "is_error": True, "result": error}))
+    sys.exit(1)
 if prompt.startswith(("/filament:filament-agent ", "/filament-agent ")):
     # The kit's first run: names the agent, writes its agent file, says hello.
     name_file = Path(".filament-agent-name")
@@ -87,6 +93,15 @@ if os.environ.get("FAKE_PI_REFUSED"):
     (paused / "paused.json").write_text(json.dumps({"reason": "credential rejected", "at": 1}))
 sys.stdin.read()
 (fake / "pi-eof").write_text("")
+'''
+
+
+FAKE_CODEX = r'''#!/usr/bin/env python3
+import json, os, sys
+# Codex reports a failed turn in its --json events on stdout.
+print(json.dumps({"type": "thread.started", "thread_id": "t1"}))
+print(json.dumps({"type": "turn.failed", "error": {"message": os.environ["FAKE_ERROR"]}}))
+sys.exit(1)
 '''
 
 
@@ -536,6 +551,36 @@ class WatchTests(unittest.TestCase):
         calls = self.claude_calls()
         self.assertEqual(self.value(calls[0], "-p"), "/filament:filament-agent tester", self.log)
         self.assertTrue((self.agents / "tester.md").exists())
+
+    def test_a_failed_first_session_says_why_from_claudes_json(self):
+        home = self.use_home(body=False)
+        env = {**self.token_env(), "FAKE_ERROR": "Not logged in · Please run /login"}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        self.start_watch(env)
+        log = home / ".filament-watch/log"
+        self.assertTrue(self.wait_for(lambda: log.exists() and "before setup finished" in log.read_text()),
+                        log.read_text() if log.exists() else "no log")
+        self.assertIn("the first session ended before setup finished: Not logged in · Please run /login",
+                      log.read_text())
+
+    def test_a_failed_first_codex_session_says_why_from_its_events(self):
+        home = self.use_home(body=False)
+        codex = self.fake_dir.parent / "codex"
+        codex.write_text(FAKE_CODEX)
+        codex.chmod(0o755)
+        (home / "filament-watch.conf").write_text("agent=abcd1234\nserver=filament-tester\nengine=codex\n")
+        env = {**self.token_env(), "FILAMENT_WATCH_CODEX": str(codex), "FAKE_ERROR": "stream disconnected"}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        self.start_watch(env)
+        log = home / ".filament-watch/log"
+        self.assertTrue(self.wait_for(lambda: log.exists() and "before setup finished" in log.read_text()),
+                        log.read_text() if log.exists() else "no log")
+        self.assertIn("the first session ended before setup finished: stream disconnected", log.read_text())
+
+    def test_a_failed_work_session_says_why(self):
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch({**self.token_env(), "FAKE_ERROR": "Credit balance is too low"})
+        self.assertRegex(self.log, r"session for \S+ failed \(exit 1\): Credit balance is too low")
 
     def test_another_thread_gets_its_own_session(self):
         self.server.batches = [{"result": {"work": [

@@ -13,7 +13,7 @@
 
 set -u
 
-WATCH_VERSION="2026-11-30.1"
+WATCH_VERSION="2026-12-01.1"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 AGENTS_DIR=${FILAMENT_AGENTS_DIR:-$HOME/.filament/agents}
@@ -862,6 +862,20 @@ drain_queues() {
   done
 }
 
+# Why a session failed: the end of what it wrote on stderr, else the error
+# it reported on stdout, where Claude Code puts its JSON result ("Not logged
+# in") and Codex its --json events.
+failure_reason() {
+  local why
+  why=$(tail -n 3 "$2" 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+  [ -n "$why" ] || why=$(jq -rs '[.[] | objects
+    | if .type == "result" and .is_error == true then .result
+      elif .type == "error" then .message
+      elif .type == "turn.failed" then .error.message
+      else empty end | strings | select(. != "")] | last // empty' "$1" 2>/dev/null | tr '\n' ' ')
+  printf '%s' "$why" | head -c 300
+}
+
 failure_note() {
   local key=$1 why=$2
   [ "$TRANSPORT" = token ] || return 0
@@ -894,7 +908,7 @@ finish_run() {
       if [ "$rc" = 0 ] && [ "$is_error" != true ]; then
         log "session for $key finished"
       else
-        log "session for $key failed (exit $rc): $(tail -n 3 "$base.err" 2>/dev/null | tr '\n' ' ' | head -c 300)"
+        log "session for $key failed (exit $rc): $(failure_reason "$base.out" "$base.err")"
         # A session that failed starts fresh next time.
         tset "$STATE/tasks/$h" "session_$mode" ""
         failure_note "$key" "exit $rc"
@@ -1203,6 +1217,12 @@ codex_write_args() {
     -c "sandbox_workspace_write.writable_roots=[$(jq -nc --arg d "$HOME/.filament" '$d')]"
 }
 
+first_run_failed() {
+  local why
+  why=$(failure_reason "$STATE/first-run.out" "$STATE/first-run.err")
+  log "the first session ended before setup finished: ${why:-it said nothing (exit $1)}"
+}
+
 # Returns 0 once the agent has had its first session, or needs none.
 first_run() {
   local bin started rc cmd=()
@@ -1260,10 +1280,11 @@ first_run() {
     sleep 1
   done
   wait "$FIRST_PID"
+  rc=$?
   FIRST_PID=""
   if [ -n "$AGENT_HOME" ]; then
     if ! has_body "$AGENT_FILE"; then
-      log "the first session ended before setup finished: $(tail -n 3 "$STATE/first-run.err" 2>/dev/null | tr '\n' ' ' | head -c 300)"
+      first_run_failed "$rc"
       return 1
     fi
     log "first session done"
@@ -1271,7 +1292,7 @@ first_run() {
   fi
   AGENT_FILE=$(agent_file_for "$AGENT_DIR") || AGENT_FILE=""
   if [ -f "$AGENT_DIR/.filament-agent-name" ] || [ -z "$AGENT_FILE" ]; then
-    log "the first session ended before setup finished: $(tail -n 3 "$STATE/first-run.err" 2>/dev/null | tr '\n' ' ' | head -c 300)"
+    first_run_failed "$rc"
     return 1
   fi
   log "first session done"
