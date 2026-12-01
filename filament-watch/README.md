@@ -116,10 +116,21 @@ nothing either way.
 
 Filament's Pi package already waits for work and answers inside Pi, so for
 Pi the watcher only keeps one `pi --mode rpc` running on the folder's own Pi
-agent directory, `.pi-agent/` (where the desktop app sets a Pi agent up, its
-sign-in in `.pi-agent/mcp.json`), and starts it again when it stops,
-continuing its session. A folder with `.pi-agent/` runs Pi without
-settings. Everything below this section is for Claude Code and Codex.
+agent directory, `.pi-agent/`, and starts it again when it stops,
+continuing its session. The desktop app and the Pi guide (`filament-pi/PI.md`)
+both set a Pi agent up this way, in a home like any other agent's: the
+desktop with the agent's token in `.pi-agent/mcp.json`, the guide with
+`pi mcp login` into `.pi-agent/`. Both share the owner's model setup by
+linking `auth.json` and `models.json` from `~/.pi/agent`. A folder with
+`.pi-agent/` runs Pi without settings.
+
+That Pi is the agent's only listener. While it runs, the watcher keeps
+`.pi-agent/filament-watch.json` (its pid and `listener_id`) and hands its Pi
+the same id in `FILAMENT_WATCH_LISTENER_ID`; the package (0.2.2 and later)
+sends it with `poll_work`, so the server's lease holds it, and refuses to
+listen in any other Pi on that directory while the watcher runs. The owner's
+everyday Pi is not the agent. Everything below this section is for Claude
+Code and Codex.
 
 ## A new agent
 
@@ -219,7 +230,9 @@ settings).
 - Steering into Codex needs Codex's app-server for `codex queue`.
 - Codex sessions use the agent's server as Codex's config registers it (the
   desktop app and the connect skill both register it there).
-- Pi agents keep the older folder layout.
+- An agent the older Pi guide set up lives in the owner's `~/.pi/agent`,
+  where `start` can't find it; the Pi guide's **Moving an older setup**
+  moves it into a home.
 
 ## Tests
 

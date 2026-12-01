@@ -1344,6 +1344,7 @@ shutdown() {
   local pidf pid
   log "stopping"
   [ -n "$PI_PID" ] && kill "$PI_PID" 2>/dev/null
+  [ -n "$PI_MARKER" ] && rm -f "$PI_MARKER"
   [ -n "$FIRST_PID" ] && kill "$FIRST_PID" 2>/dev/null
   for pidf in "$STATE"/runs/*.pid; do
     [ -f "$pidf" ] || continue
@@ -1366,9 +1367,14 @@ run_info() {
 # --- Pi ------------------------------------------------------------------------
 # Filament's Pi package waits for work and answers inside Pi itself, so for
 # Pi the watcher keeps one `pi --mode rpc` running on the folder's own Pi
-# agent directory, and starts it again whenever it stops.
+# agent directory, and starts it again whenever it stops. That Pi is the
+# agent's only listener: the package reads the watcher's pid and listener id
+# from the agent directory's filament-watch.json, sends the same id (from
+# FILAMENT_WATCH_LISTENER_ID) with poll_work, and any other Pi on that
+# directory leaves the agent's work alone.
 
 PI_PID=""
+PI_MARKER=""
 
 # The Pi package pauses itself, with Pi still running, when Filament refuses
 # the agent's sign-in (deleted, disconnected or signed out).
@@ -1398,6 +1404,9 @@ pi_loop() {
   # Held open read-write, so Pi's stdin never ends while the watcher runs.
   exec 3<>"$fifo"
   run_info pi
+  PI_MARKER="$pi_dir/filament-watch.json"
+  printf '{"pid":%s,"listener_id":"%s"}\n' "$$" "$LISTENER_ID" > "$PI_MARKER.tmp.$$" && mv -f "$PI_MARKER.tmp.$$" "$PI_MARKER"
+  export FILAMENT_WATCH_LISTENER_ID="$LISTENER_ID"
   log "watching $NAME in $AGENT_DIR: pi, whose Filament package waits for work (filament-watch $WATCH_VERSION)"
   pi_refused && pi_stop_refused
   while :; do

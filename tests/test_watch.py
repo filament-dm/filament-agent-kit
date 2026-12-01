@@ -82,9 +82,12 @@ import json, os, sys, time
 from pathlib import Path
 
 fake = Path(os.environ["FAKE_DIR"])
+marker = Path(os.environ["PI_CODING_AGENT_DIR"], "filament-watch.json")
 with open(fake / "pi.jsonl", "a") as f:
     f.write(json.dumps({"args": sys.argv[1:], "pid": os.getpid(), "cwd": os.getcwd(),
-                        "agent_dir": os.environ.get("PI_CODING_AGENT_DIR")}) + "\n")
+                        "agent_dir": os.environ.get("PI_CODING_AGENT_DIR"),
+                        "listener_id": os.environ.get("FILAMENT_WATCH_LISTENER_ID"),
+                        "marker": json.loads(marker.read_text()) if marker.exists() else None}) + "\n")
 if os.environ.get("FAKE_PI_EXIT"):
     sys.exit(1)
 if os.environ.get("FAKE_PI_REFUSED"):
@@ -1113,6 +1116,44 @@ class PiTests(unittest.TestCase):
         time.sleep(1)
         self.assertFalse((self.fake_dir / "pi-eof").exists())
         self.assertEqual(len(self.started()), 1)
+
+    def test_its_pi_knows_it_is_the_watchers_and_others_can_see_it(self):
+        self.watch_cmd("start")
+        self.addCleanup(lambda: self.watch_cmd("stop"))
+        self.assertTrue(self.wait_for(lambda: self.started()))
+        run = self.started()[0]
+        self.assertRegex(run["listener_id"], r"^fw:[A-Za-z0-9._:@/-]+:my-pi-agent$")
+        marker = self.folder / ".pi-agent/filament-watch.json"
+        self.assertEqual(run["marker"]["listener_id"], run["listener_id"])
+        self.assertEqual(json.loads(marker.read_text())["pid"], run["marker"]["pid"])
+        self.watch_cmd("stop")
+        self.assertTrue(self.wait_for(lambda: not marker.exists()))
+
+    def test_a_manual_pi_agent_runs_from_its_home(self):
+        # What the Pi guide sets up: a home that is its own folder, with Pi's
+        # agent directory in it.
+        home = Path(self.env["FILAMENT_AGENTS_DIR"]) / "p1q2r3s4"
+        (home / ".pi-agent").mkdir(parents=True)
+        (home / "filament-agent.md").write_text(
+            f"---\nid: p1q2r3s4\nserver: filament\nengine: pi\ndir: {home}\n---\n# Pi agent\n")
+        (home / "filament-watch.conf").write_text(f"engine=pi\nagent=p1q2r3s4\nserver=filament\ndir={home}\n")
+        canonical = Path(self.env["HOME"]) / ".filament/bin/filament-watch"
+        fetched = self.fake_dir.parent / "filament-watch-p1q2r3s4"
+        shutil.copy(SCRIPT, fetched)
+        run = lambda *args: subprocess.run([BASH, str(canonical if canonical.exists() else fetched), *args],
+                                           env=self.env, capture_output=True, text=True, timeout=30)
+        proc = run("start", str(home))
+        self.addCleanup(lambda: run("stop", str(home)))
+        self.assertIn("filament-watch for p1q2r3s4 started", proc.stdout, proc.stderr)
+        self.assertTrue(canonical.exists())
+        self.assertTrue(self.wait_for(lambda: self.started()))
+        started = self.started()[0]
+        self.assertEqual(started["agent_dir"], str(home / ".pi-agent"))
+        self.assertEqual(started["cwd"], str(home))
+        self.assertRegex(started["listener_id"], r":p1q2r3s4$")
+        self.assertIn("already runs", run("start", str(home)).stdout)
+        self.assertFalse((home / ".pi-agent/.filament-watch").exists())
+        self.assertTrue((home / ".filament-watch/lock").exists())
 
     def test_stop_stops_pi(self):
         self.watch_cmd("start")
