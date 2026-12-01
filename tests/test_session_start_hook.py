@@ -95,6 +95,25 @@ class SessionStartHookTests(unittest.TestCase):
         self.assertIn("sent `/filament:filament-agent`.", out)
         self.assertIn("has not had its first session", out)
 
+    def test_name_file_wins_over_an_earlier_agent_file_here(self):
+        agent_file(self.home, "sprocket", "filament-sprocket", self.folder)
+        (self.folder / ".filament-agent-name").write_text("sprocket\n")
+        out = self.run_hook(self.folder)
+        self.assertIn("sent `/filament:filament-agent`.", out)
+        self.assertIn("has not had its first session", out)
+        self.assertNotIn("filament-agent sprocket", out)
+
+    def test_autostart_off_stays_silent_with_a_name_file(self):
+        agent_file(
+            self.home,
+            "sprocket",
+            "filament-sprocket",
+            self.folder,
+            extra="autostart: off\n",
+        )
+        (self.folder / ".filament-agent-name").write_text("sprocket\n")
+        self.assertEqual(self.run_hook(self.folder), "")
+
 
 if __name__ == "__main__":
     unittest.main()
