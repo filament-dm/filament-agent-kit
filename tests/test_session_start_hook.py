@@ -215,3 +215,49 @@ class HookAndWatcherTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+CODEX_HOOK = ROOT / "filament-codex/hooks/session-start.sh"
+
+
+class CodexSessionStartHookTests(SessionStartHookTests.__base__):
+    """Codex runs the same hook, handing it the chat's folder as JSON on stdin
+    (from wherever) and taking the context back as JSON."""
+
+    setUp = SessionStartHookTests.setUp
+    watch_calls = SessionStartHookTests.watch_calls
+
+    def run_codex_hook(self, cwd):
+        result = subprocess.run(
+            ["sh", str(CODEX_HOOK)],
+            cwd=self.other,
+            env={"HOME": str(self.home), "PATH": os.environ["PATH"]},
+            input=json.dumps({"hook_event_name": "SessionStart", "source": "startup", "cwd": str(cwd)}),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(result.stderr, "")
+        return result.stdout
+
+    def test_the_plugin_declares_the_hook(self):
+        plugin = json.loads((ROOT / "filament-codex/.codex-plugin/plugin.json").read_text())
+        hooks = json.loads((ROOT / "filament-codex" / plugin["hooks"]).read_text())
+        (group,) = hooks["hooks"]["SessionStart"]
+        (hook,) = group["hooks"]
+        self.assertEqual(hook["command"], 'sh "${PLUGIN_ROOT}/hooks/session-start.sh"')
+
+    def test_the_agents_folder_starts_its_watcher_and_answers_in_json(self):
+        home_agent_file(self.home, "k7q2m9xd", self.folder)
+        out = json.loads(self.run_codex_hook(self.folder))
+        self.assertEqual(self.watch_calls(), [f"start {self.folder}", f"status --json {self.folder}"])
+        context = out["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "SessionStart")
+        self.assertIn("Filament agent `Sprocket`", context)
+        self.assertIn("`filament-k7q2m9xd` server's tools freely", context)
+        self.assertIn("Never call `poll_work` or `get_wake_url`", context)
+
+    def test_silent_outside_an_agent_folder(self):
+        home_agent_file(self.home, "k7q2m9xd", self.folder)
+        self.assertEqual(self.run_codex_hook(self.other), "")
+        self.assertEqual(self.watch_calls(), [])

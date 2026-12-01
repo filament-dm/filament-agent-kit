@@ -118,10 +118,28 @@ waits until the lease runs out (at least 30 seconds, at most 5 minutes) and
 tries again; it never exits on it. A server without the lease ignores
 `listener_id`, and the watcher runs as before.
 
-The plugin's session-start hook runs `start` when a session opens in an
-agent's folder or home, and tells the session it may use the agent's tools
-but never `poll_work`, `get_wake_url` or a waiter. Sessions the watcher
-starts carry `FILAMENT_WATCH_SESSION=1`, so the hook leaves them alone.
+Listening for an agent always goes through `start`, whoever asks, and
+`start` does nothing when the agent's watcher already runs, so anything may
+call it as often as it likes:
+
+- **Claude Code and Codex:** the plugin's SessionStart hook
+  (`hooks/session-start.sh`; Codex's reads the chat's folder from stdin and
+  answers in JSON) runs `start` when a session opens in an agent's folder or
+  home, and tells the session it may use the agent's tools but never
+  `poll_work`, `get_wake_url` or a waiter. Codex asks its user to trust the
+  plugin's hook once. Sessions the watcher starts carry
+  `FILAMENT_WATCH_SESSION=1`, so the hook leaves them alone.
+- **Pi:** a Pi opened on an agent's own `.pi-agent` runs `start` and never
+  listens itself (filament-pi 0.2.2).
+- **The desktop app** runs `start` with the agent's token. The watcher keeps
+  that token in the home (`.filament-watch/token`, `server_url=`), so a
+  later `start` from a terminal waits by token too, with the app closed. A
+  watcher already waiting through its engine starts again by token when a
+  `start` brings one.
+
+`start` leaves an agent to the desktop app only when it is an older agent
+the released app runs in its folder (no home yet), so a terminal never moves
+it out from under the app.
 
 ## How it waits
 

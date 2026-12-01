@@ -13,7 +13,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-01.3"
+WATCH_VERSION="2026-12-01.4"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 AGENTS_DIR=${FILAMENT_AGENTS_DIR:-$HOME/.filament/agents}
@@ -409,6 +409,7 @@ audit() { printf '%s\n' "$1" >> "$STATE/audit.jsonl"; }
 # app sets them). The token goes to curl on stdin, never in its arguments.
 
 MCP_SID=""
+TOKEN_FROM=""
 MCP_READY=0
 HTTP_CODE=""
 
@@ -1385,8 +1386,12 @@ acquire_lock() {
 
 # Exits 0, or 3 when Filament refused the agent (the desktop app then stops
 # running it).
+SHUTTING_DOWN=""
 shutdown() {
   local pidf pid
+  [ -n "$SHUTTING_DOWN" ] && return 0
+  SHUTTING_DOWN=1
+  trap '' TERM INT
   log "stopping"
   [ -n "$PI_PID" ] && kill "$PI_PID" 2>/dev/null
   [ -n "$PI_MARKER" ] && rm -f "$PI_MARKER"
@@ -1493,6 +1498,7 @@ watch_loop() {
   set_transport
   [ -n "$(engine_bin)" ] || die "no $ENGINE command found"
   acquire_lock
+  save_token
   rm -f "$STATE/released"
   [ -t 2 ] && LOG_TEE=1
   trap shutdown TERM INT
@@ -1550,6 +1556,22 @@ watch_loop() {
   done
 }
 
+# Whether the home keeps a sign-in for the watcher (from `login`, or saved
+# from the desktop app's).
+saved_token() {
+  [ -n "${AGENT_HOME:-}" ] && [ -s "$STATE/token" ] && [ -n "$(conf server_url "")" ]
+}
+
+# The token the desktop app passed is kept in the home, so a `start` from a
+# terminal session later waits by token too, with or without the app.
+save_token() {
+  [ "$TOKEN_FROM" = env ] && [ -n "${AGENT_HOME:-}" ] || return 0
+  [ "$(head -n 1 "$STATE/token" 2>/dev/null)" = "$FILAMENT_AGENT_TOKEN" ] &&
+    [ "$(conf server_url "")" = "$FILAMENT_SERVER_URL" ] && return 0
+  (umask 077 && printf '%s\n' "$FILAMENT_AGENT_TOKEN" > "$STATE/token.tmp.$$") &&
+    mv -f "$STATE/token.tmp.$$" "$STATE/token" && tset "$CONF" server_url "$FILAMENT_SERVER_URL"
+}
+
 watch_pid() {
   local pid
   pid=$(cat "$STATE/lock/pid" 2>/dev/null)
@@ -1558,12 +1580,15 @@ watch_pid() {
 
 set_transport() {
   TRANSPORT=wake
+  TOKEN_FROM=""
+  [ -n "${FILAMENT_AGENT_TOKEN:-}" ] && [ -n "${FILAMENT_SERVER_URL:-}" ] && TOKEN_FROM=env
   # A sign-in from `login` is kept in the home. The desktop app's comes in the
   # environment and wins. Read here, it is never exported to a session.
   if [ -z "${FILAMENT_AGENT_TOKEN:-}" ] && [ -n "${AGENT_HOME:-}" ] && [ -s "$STATE/token" ] &&
     [ -n "$(conf server_url "")" ]; then
     FILAMENT_AGENT_TOKEN=$(head -n 1 "$STATE/token")
     FILAMENT_SERVER_URL=$(conf server_url "")
+    TOKEN_FROM=home
   fi
   if [ -n "${FILAMENT_AGENT_TOKEN:-}" ] && [ -n "${FILAMENT_SERVER_URL:-}" ]; then TRANSPORT=token; fi
   if [ "$ENGINE" = codex ]; then CLIENT_NAME="codex (filament-watch)"; else CLIENT_NAME="claude-code (filament-watch)"; fi
@@ -1692,7 +1717,7 @@ start_bg() {
   else
     nohup "$BASH" "$(runner)" supervise "$(target)" >> "$STATE/log" 2>&1 < /dev/null &
   fi
-  if came_up 5; then
+  if came_up 15; then
     say_started started "filament-watch for $NAME started (pid $(watch_pid)); log: $STATE/log"
     return 0
   fi
@@ -1742,7 +1767,7 @@ start_lock() {
       continue
     fi
     tries=$((tries + 1))
-    [ $tries -lt 15 ] || return 1
+    [ $tries -lt 60 ] || return 1
     sleep 1
   done
   trap 'rm -rf "$STATE/starting"' EXIT
@@ -1752,12 +1777,20 @@ start_cmd() {
   local pid missing refused
   start_lock || start_failed 1 failed "another start for $NAME is still going; try again"
   if pid=$(watch_pid) || pid=$(sup_pid); then
-    say_started already_running "filament-watch for $NAME already runs (pid $pid)"
-    return 0
+    # Started from a terminal before the app ever passed its token, it waits
+    # through its engine: given the token now, it starts again by token.
+    if [ -n "${FILAMENT_AGENT_TOKEN:-}" ] && [ -n "${FILAMENT_SERVER_URL:-}" ] && [ -n "$AGENT_HOME" ] &&
+      [ "$(tget "$STATE/run-info" mode)" = wake ]; then
+      stop_and_wait || start_failed 1 failed "filament-watch for $NAME didn't stop to take its token; try again"
+    else
+      say_started already_running "filament-watch for $NAME already runs (pid $pid)"
+      return 0
+    fi
   fi
-  # The desktop app says it hands the agent over with FILAMENT_WATCH_DESKTOP=1
-  # (or by passing the agent's token).
-  if [ -z "${FILAMENT_AGENT_TOKEN:-}" ] && [ -z "${FILAMENT_WATCH_DESKTOP:-}" ] && desktop_app_runs; then
+  # The released desktop app runs an older agent in its folder, in place:
+  # moving it into a home from a terminal would pull it out from under the
+  # app. A home (the app's own since agent homes) starts from anywhere.
+  if [ -z "${FILAMENT_AGENT_TOKEN:-}" ] && [ -z "${FILAMENT_WATCH_DESKTOP:-}" ] && [ -z "$AGENT_HOME" ] && desktop_app_runs; then
     say_started desktop_app "the Filament desktop app runs $NAME; start it there"
     return 0
   fi

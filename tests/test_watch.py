@@ -1265,8 +1265,10 @@ class WatchTests(unittest.TestCase):
         procs = [subprocess.Popen([BASH, str(self.watch), "start", "--json", str(home)], env=env,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
         self.addCleanup(lambda: self.run_watch(env, "stop", str(home)))
-        results = sorted(json.loads(p.communicate(timeout=60)[0])["result"] for p in procs)
-        self.assertEqual(results, ["already_running", "started"])
+        outs = [p.communicate(timeout=120) for p in procs]
+        results = sorted(json.loads(out)["result"] for out, _ in outs)
+        log = (home / ".filament-watch/log").read_text() if (home / ".filament-watch/log").exists() else ""
+        self.assertEqual(results, ["already_running", "started"], f"{outs}\n--- log\n{log[-3000:]}")
         time.sleep(2)
         supervisors = subprocess.run(["pgrep", "-f", f"supervise {home}"], capture_output=True, text=True).stdout.split()
         self.assertEqual(len(supervisors), 1, supervisors)
@@ -1346,6 +1348,49 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(status["state"], "running")
         self.assertEqual(status["transport"], "wake")
         self.assertIn("stopped", run("stop", str(home)).stdout)
+
+    def list_in_desktop_app(self):
+        listing = Path(self.env["HOME"]) / "Library/Application Support/electron-app"
+        listing.mkdir(parents=True, exist_ok=True)
+        (listing / "local-agent-sessions.json").write_text(json.dumps([{"dir": str(self.folder), "runtime": "claude"}]))
+
+    def run_mode(self):
+        info = self.state / "run-info"
+        return info.read_text() if info.exists() else ""
+
+    def test_the_desktop_apps_token_is_kept_for_a_terminal_start(self):
+        self.use_home()
+        self.list_in_desktop_app()
+        env = self.desktop_env()
+        self.start_watch(env)
+        token = self.state / "token"
+        self.assertTrue(self.wait_for(token.exists), self.log)
+        self.assertEqual(token.read_text().strip(), "fmcp_testtoken")
+        self.assertEqual(token.stat().st_mode & 0o777, 0o600)
+        self.assertIn(f"server_url={self.server.url}/mcp\n", self.conf.read_text())
+        self.run_watch(env, "stop")
+        # A terminal session's start: no token in its environment, and the app
+        # still lists the agent. It starts, and waits by the kept token.
+        terminal = {k: v for k, v in env.items() if k not in ("FILAMENT_AGENT_TOKEN", "FILAMENT_SERVER_URL")}
+        proc = self.start_watch(terminal)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("desktop app runs", proc.stdout)
+        self.assertTrue(self.wait_for(lambda: "mode=token" in self.run_mode()), self.run_mode())
+
+    def test_a_watcher_waiting_through_its_engine_takes_the_apps_token(self):
+        self.use_home()
+        env = self.desktop_env()
+        terminal = {k: v for k, v in env.items() if k not in ("FILAMENT_AGENT_TOKEN", "FILAMENT_SERVER_URL")}
+        self.start_watch(terminal)
+        self.assertTrue(self.wait_for(lambda: "mode=wake" in self.run_mode()), self.run_mode())
+        before = self.run_mode()
+        proc = self.run_watch(env, "start", "--json")
+        self.assertEqual(json.loads(proc.stdout)["result"], "started", proc.stdout + proc.stderr)
+        self.assertTrue(self.wait_for(lambda: "mode=token" in self.run_mode()), self.run_mode())
+        self.assertNotEqual(self.run_mode(), before)
+        # Started again with the same token, it does nothing.
+        again = self.run_watch(env, "start", "--json")
+        self.assertEqual(json.loads(again.stdout)["result"], "already_running", again.stdout + again.stderr)
 
     def test_start_leaves_an_agent_the_desktop_app_runs_to_it(self):
         listing = Path(self.env["HOME"]) / "Library/Application Support/electron-app"
