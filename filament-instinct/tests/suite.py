@@ -657,6 +657,28 @@ class Connector(unittest.TestCase):
         self.assertEqual(self.read('poll.sh'), source)
         self.assertFalse((self.state / 'install.lock.d').exists())
 
+    def test_31_install_records_the_kit_commit_and_the_listener_reports_it_once(self):
+        commit = '0123456789abcdef0123456789abcdef01234567'
+        pinned = {}
+        for p in SCRIPTS.iterdir():
+            if p.is_file() and p.suffix == '.py':
+                self.server.assets[p.name] = p.read_bytes()
+                # The fragment never reaches the server; it carries the release URL's commit.
+                pinned[p.name] = [self.server.base + '/assets/' + p.name + '#/filament-agent-kit/' + commit + '/x',
+                                  hashlib.sha256(p.read_bytes()).hexdigest()]
+        self.write('poll.sh', (SCRIPTS / 'poll.sh').read_text().replace('PINNED = {}', 'PINNED = ' + repr(pinned)))
+        self.assertEqual(self.run_cmd('sh', '--install').out, 'INSTALLED\n')
+        self.assertEqual(self.read('version'), commit[:12])
+        self.deliver()
+        self.assertEqual([c['args'] for c in self.server.tool_calls('report_runtime')],
+                         [{'harness': 'instinct', 'version': commit[:12]}])
+        self.assertIn('version=' + commit[:12], self.run_cmd('sh', '--status').out)
+        polls = len(self.server.tool_calls('poll_work'))
+        self.run_cmd('fm_reply.py', '--ack', '1')
+        self.assertIn('COMMITTED\nSTARTED', self.run_cmd('sh', '--commit').out)
+        self.server.wait_calls('poll_work', count=polls + 1)
+        self.assertEqual(len(self.server.tool_calls('report_runtime')), 1)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
