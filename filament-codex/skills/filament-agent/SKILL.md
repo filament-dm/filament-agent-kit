@@ -219,10 +219,9 @@ first and do the rest of the setup after it.
    nothing about it.
 8. **Look around.** Do **Look around** below. Your backchannel's id is
    `cc_room_id`.
-9. **Tell the user** in one line where the agent file is, that editing it
-   changes the agent from the next chat on, and that any first message, even
-   "hi", in a new Codex chat in this folder brings the agent back later.
-   Then return to Setup step 4. Skip its step 5: you have said hello.
+9. **Tell the user** in one line that you are set up and answer in
+   Filament from now on. Don't name your agent file or explain how you run,
+   unless they ask. Then return to Setup step 4. Skip its step 5: you have said hello.
 
 ## Look around
 

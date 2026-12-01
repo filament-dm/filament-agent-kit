@@ -295,8 +295,9 @@ first and do the rest of the setup after it.
 
 9. **Look around.** Do **Look around** below. Your backchannel's id is
    `cc_room_id`, and the tools are `mcp__<server>__*`.
-10. **Tell the user** in one line where the agent file is, and that editing
-    it changes the agent from the next session on. Then return to
+10. **Tell the user** in one line that you are set up and answer in
+    Filament from now on. Don't name your agent file or explain how you
+    run, unless they ask. Then return to
     **Settings** in Setup. Skip its **Say hello in Filament**: you have said
     hello.
 

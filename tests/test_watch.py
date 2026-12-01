@@ -53,6 +53,11 @@ if prompt.startswith(("/filament:filament-agent ", "/filament-agent ")):
     home_file = Path(os.environ["FILAMENT_AGENTS_DIR"], slug, "filament-agent.md")
     if os.environ.get("FAKE_FIRST_RUN") == "fail":
         pass
+    elif os.environ.get("FAKE_FIRST_RUN") == "flat":
+        # A plugin from before agent homes writes ~/.filament/agents/<id>.md.
+        Path(os.environ["FILAMENT_AGENTS_DIR"], slug + ".md").write_text(
+            f"---\nserver: filament-tester\ndir: {os.getcwd()}\nbackchannel: '!bc:x'\n"
+            f"user_id: '@a:x'\n---\n# Cool Agent\n\n## Who I am\nAn older plugin's agent.\n")
     elif home_file.exists():
         # A home's agent file gets its user_id and the body under its title.
         text = home_file.read_text().replace("---\n", "---\nuser_id: '@a:x'\n", 1)
@@ -983,6 +988,25 @@ class WatchTests(unittest.TestCase):
         text = (home / "filament-agent.md").read_text()
         self.assertIn("user_id:", text)
         self.assertIn("## Who I am", text)
+
+    def test_an_older_plugins_flat_agent_file_moves_into_the_home(self):
+        home = self.use_home(body=False)
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch({**self.token_env(), "FAKE_FIRST_RUN": "flat"})
+        calls = self.claude_calls()
+        # One first session, not one again and again, then the work.
+        self.assertEqual(len([c for c in calls if self.value(c, "-p").startswith("/filament:")]), 1, self.log)
+        self.assertIn("$e1", self.value(calls[1], "-p"))
+        text = (home / "filament-agent.md").read_text()
+        self.assertIn("\nid: abcd1234\n", text)
+        self.assertIn("\nuser_id: '@a:x'\n", text)
+        self.assertIn("backchannel: '!bc:x'\n", text)
+        self.assertIn("\n# Cool Agent\n", text)
+        self.assertIn("## Who I am\nAn older plugin's agent.", text)
+        self.assertNotIn("# Tester", text)
+        self.assertFalse((self.agents / "abcd1234.md").exists())
+        self.assertEqual(len(list((self.agents / ".retired").glob("abcd1234-*.md"))), 1)
+        self.assertIn("moved the agent file an older plugin wrote", self.log)
 
     def test_a_first_session_runs_the_skill_the_guide_installed(self):
         self.use_home(body=False)

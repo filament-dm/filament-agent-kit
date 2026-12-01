@@ -13,7 +13,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-01.2"
+WATCH_VERSION="2026-12-01.3"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 AGENTS_DIR=${FILAMENT_AGENTS_DIR:-$HOME/.filament/agents}
@@ -1232,9 +1232,45 @@ first_run_failed() {
 }
 
 # Returns 0 once the agent has had its first session, or needs none.
+# A frontmatter key's value as written, quotes and all.
+raw_field() {
+  awk -v key="$2" '
+    NR == 1 && /^---$/ { inside = 1; next }
+    inside && /^---$/ { exit }
+    inside && index($0, key ":") == 1 {
+      value = substr($0, length(key) + 2); sub(/^[ \t]+/, "", value); print value; exit
+    }' "$1"
+}
+
+# A plugin from before agent homes has the first session write the agent
+# file as ~/.filament/agents/<id>.md. Its title and body go into the home's
+# agent file, with the frontmatter lines the home's lacks, and the old file
+# is retired, so the agent has one file and its first session counts as done.
+adopt_flat_file() {
+  local flat="$AGENTS_DIR/$NAME.md" title body key value
+  [ -n "$AGENT_HOME" ] && [ -f "$flat" ] && has_body "$flat" && ! has_body "$AGENT_FILE" || return 0
+  [ "$(field "$flat" server)" = "$SERVER" ] || return 0
+  title=$(awk 'NR == 1 && /^---$/ { i = 1; next } i && /^---$/ { i = 0; next } i { next }
+    /^# / { print; exit }' "$flat")
+  body=$(awk 'NR == 1 && /^---$/ { i = 1; next } i && /^---$/ { i = 0; next } i { next }
+    !t && /^# / { t = 1; next } { print }' "$flat")
+  {
+    awk 'NR == 1 && /^---$/ { i = 1; print; next } i { print; if (/^---$/) exit }' "$AGENT_FILE"
+    printf '%s\n%s\n' "${title:-# $NAME}" "$body"
+  } > "$AGENT_FILE.tmp.$$" || return 0
+  for key in backchannel user_id owner_id; do
+    value=$(raw_field "$flat" "$key")
+    [ -n "$value" ] && [ -z "$(field "$AGENT_FILE.tmp.$$" "$key")" ] && set_field "$AGENT_FILE.tmp.$$" "$key" "$value"
+  done
+  mv "$AGENT_FILE.tmp.$$" "$AGENT_FILE"
+  mkdir -p "$AGENTS_DIR/.retired" && mv "$flat" "$AGENTS_DIR/.retired/$NAME-$(date +%Y%m%d-%H%M%S).md"
+  log "moved the agent file an older plugin wrote, $flat, into $AGENT_FILE"
+}
+
 first_run() {
   local bin started rc cmd=()
   if [ -n "$AGENT_HOME" ]; then
+    adopt_flat_file
     has_body "$AGENT_FILE" && return 0
   # Needed while setup's marker is there, or when a first session ran here
   # before but never wrote the agent file (it was stopped partway).
@@ -1291,6 +1327,7 @@ first_run() {
   rc=$?
   FIRST_PID=""
   if [ -n "$AGENT_HOME" ]; then
+    adopt_flat_file
     if ! has_body "$AGENT_FILE"; then
       first_run_failed "$rc"
       return 1
