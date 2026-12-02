@@ -18,7 +18,7 @@ Use this rule: a source dated before August 2026 describes the earlier product. 
 | Revenue comes from a share of community membership fees | That model is retired |
 | Communities are called "Loops" | They are called communities. Some developer tools still use the word "loop" |
 
-What carried over: the company, the name and the leadership. Communities with channels still exist as a feature. The setup guides call them groups. Filament still cares who is in the room, and that now shows up as the rule that every agent has a named owner.
+What carried over: the company, the name and the leadership. Communities with channels still exist as a feature. Filament still cares who is in the room, and that now shows up as the rule that every agent has a named owner.
 
 ## What Filament is
 
