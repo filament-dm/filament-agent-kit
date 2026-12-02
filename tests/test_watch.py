@@ -34,6 +34,11 @@ with open(fake / "calls.jsonl", "a") as f:
 def value(flag):
     return args[args.index(flag) + 1] if flag in args else None
 
+if args[:2] == ["auth", "status"]:
+    # Exits 1 without a sign-in of its own, as Claude Code does.
+    signed_in = os.environ.get("FAKE_SIGNED_IN", "1") == "1"
+    print(json.dumps({"loggedIn": signed_in}))
+    sys.exit(0 if signed_in else 1)
 if args[:1] == ["mcp"]:
     # `claude mcp add/remove`, as `filament-watch login` runs them.
     with open(fake / "mcp.jsonl", "a") as f:
@@ -380,6 +385,8 @@ class WatchTests(unittest.TestCase):
             args = call["args"]
             if args[:1] == ["mcp"]:
                 return "mcp"
+            if args[:1] == ["auth"]:
+                return "auth"
             if "stream-json" in args:
                 return "fetch"
             if "steering dispatcher" in args[args.index("-p") + 1]:
@@ -528,6 +535,30 @@ class WatchTests(unittest.TestCase):
         self.run_watch(env)
         self.assertEqual(len(self.claude_calls("work")), 1, self.log)
         self.assertNotIn("no claude command found", self.log)
+
+    def test_a_desktop_claude_without_its_own_sign_in_says_so(self):
+        home, _ = self.desktop_claude("2.1.331", age=60)
+        env = {**self.token_env(), "FILAMENT_WATCH_CLAUDE_DESKTOP": str(home),
+               "FAKE_SIGNED_IN": "0"}
+        del env["FILAMENT_WATCH_CLAUDE"]
+        tools = self.fake_dir.parent / "tools"
+        tools.mkdir()
+        for name in ("jq", "curl"):
+            os.symlink(shutil.which(name), tools / name)
+        env["PATH"] = f"{tools}:/usr/bin:/bin"
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        proc = self.run_watch(env)
+        self.assertIn("Claude Code isn't signed in to Claude", proc.stderr)
+        self.assertIn("auth login", proc.stderr)
+        self.assertEqual(self.claude_calls("work"), [])
+
+    def test_a_claude_of_its_own_needs_no_sign_in_check(self):
+        # Its sign-in may be an API key or a cloud provider's, which
+        # `auth status` can't always see: sessions say for themselves.
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch({**self.token_env(), "FAKE_SIGNED_IN": "0"})
+        self.assertEqual(self.claude_calls("auth"), [])
+        self.assertEqual(len(self.claude_calls("work")), 1, self.log)
 
     def test_without_any_claude_it_says_so(self):
         env = {**self.token_env(),
