@@ -69,9 +69,9 @@ stays as it is.
 One that isn't running just moves. A running one is stopped, moved and
 started again, unless a session is running or work is queued (Pi: its
 session was written in the last two minutes), or it waits by a token this
-call doesn't have; those say so and move on their next start. Given no
-path, the canonical copy migrates every older agent whose agent file is in
-`~/.filament/agents`. The plugin's session-start hook runs that in the
+call doesn't have; those say so and move on their next start. `--all`, or
+the canonical copy given no path, migrates every older agent whose agent
+file is in `~/.filament/agents`. The plugin's session-start hook runs that in the
 background once it is done, so an agent nobody opens a session in moves
 too; the desktop app runs `migrate <folder>` with each older agent's token
 at launch. `--json` prints one object an agent, `result` being `moved`,

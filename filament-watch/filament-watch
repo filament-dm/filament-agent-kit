@@ -53,8 +53,8 @@ Usage: filament-watch [command] [path]
   migrate  Move an older agent (its agent file ~/.filament/agents/<name>.md,
            or a Pi agent the desktop app set up in its folder) into a home.
            A running one is stopped for it and started again, unless it is
-           busy. The canonical copy given no path moves every older agent
-           in ~/.filament/agents.
+           busy. --all (or the canonical copy given no path) moves every
+           older agent in ~/.filament/agents.
            --json for a program (one object an agent).
   version  Print this watcher's version.
 
@@ -2384,11 +2384,13 @@ main() {
   esac
   [ $# -gt 0 ] && shift
   JSON=0
+  ALL=0
   LOGIN_SERVER=""
   while [ $# -gt 0 ]; do
     arg=$1
     case $arg in
       --json) case $CMD in status | start | stop | migrate) JSON=1 ;; *) usage >&2; exit 2 ;; esac ;;
+      --all) [ "$CMD" = migrate ] || { usage >&2; exit 2; }; ALL=1 ;;
       --server) [ "$CMD" = login ] && [ $# -gt 1 ] || { usage >&2; exit 2; }; LOGIN_SERVER=$2; shift ;;
       *) [ -z "$path" ] || { usage >&2; exit 2; }; path=$arg ;;
     esac
@@ -2396,9 +2398,9 @@ main() {
   done
   # Before an older agent's folder copy becomes a shim.
   case $CMD in start | install | login | migrate) install_canonical ;; esac
-  # The canonical copy with no path: every older agent.
-  if [ "$CMD" = migrate ] && [ -z "$path" ] && [ -z "${FILAMENT_WATCH_FOLDER:-}" ] &&
-    [ "$HERE" = "$(cd "$(dirname "$CANONICAL")" 2>/dev/null && pwd -P)" ]; then
+  # --all, or the canonical copy with no path: every older agent.
+  if [ "$CMD" = migrate ] && [ -z "$path" ] && { [ "$ALL" = 1 ] || { [ -z "${FILAMENT_WATCH_FOLDER:-}" ] &&
+    [ "$HERE" = "$(cd "$(dirname "$CANONICAL")" 2>/dev/null && pwd -P)" ]; }; }; then
     migrate_all
     exit 0
   fi

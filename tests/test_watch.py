@@ -1432,9 +1432,8 @@ class WatchTests(unittest.TestCase):
         listing = Path(self.env["HOME"]) / "Library/Application Support/electron-app"
         listing.mkdir(parents=True)
         (listing / "local-agent-sessions.json").write_text(json.dumps([{"dir": str(other), "runtime": "claude"}]))
-        self.canonical().parent.mkdir(parents=True)
-        shutil.copy(SCRIPT, self.canonical())
-        proc = subprocess.run([BASH, str(self.canonical()), "migrate", "--json"], env=self.env,
+        # The desktop app's own copy, outside every folder, says --all.
+        proc = subprocess.run([BASH, str(SCRIPT), "migrate", "--all", "--json"], env=self.env,
                               cwd=self.folder, capture_output=True, text=True, timeout=60)
         results = {r["dir"]: r for r in map(json.loads, proc.stdout.splitlines())}
         self.assertEqual(results[str(self.folder)]["result"], "moved", proc.stdout + proc.stderr)
