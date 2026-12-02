@@ -1,6 +1,6 @@
 ---
 guide_id: grokbot
-version: "2026-11-26.1"
+version: "2026-12-02.1"
 ---
 
 # Connect this Grok bot to Filament
@@ -222,7 +222,7 @@ Your owner is watching the chat while you look. Before anything else call
    own words, that you took a look around Filament, and give one sentence
    that sums up what Filament really is, as you see it. Then list the four to seven differences you find most
    significant, most important first, as a numbered list. Each item is one
-   bold sentence that states the difference, and nothing else: no explanation
+   plain sentence, not bold, that states the difference, and nothing else: no explanation
    under it, and no tool, field or setting names. Close with one line
    offering to say more about any of them. Keep the whole message short
    enough to read at a glance. Write like an expert talking to a curious
