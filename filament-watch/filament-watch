@@ -13,7 +13,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-02.2"
+WATCH_VERSION="2026-12-02.3"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -395,8 +395,71 @@ read_config() {
   MAX_AGE=$(conf_n session_max_age_s 86400)
   STEER=$(conf steer on)
   REACTIONS=$(conf reactions off)
-  CLAUDE_BIN=${FILAMENT_WATCH_CLAUDE:-$(command -v claude || desktop_claude || true)}
-  CODEX_BIN=${FILAMENT_WATCH_CODEX:-$(command -v codex || true)}
+  command -v "$ENGINE" >/dev/null 2>&1 || read_login_path
+  CLAUDE_BIN=${FILAMENT_WATCH_CLAUDE:-$(cli_bin claude)}
+  [ -n "$CLAUDE_BIN" ] || CLAUDE_BIN=$(desktop_claude || true)
+  CODEX_BIN=${FILAMENT_WATCH_CODEX:-$(cli_bin codex)}
+  cli_on_path "$(engine_bin)"
+}
+
+# Where installers put agent CLIs, the folders the desktop app searches too.
+# Started by launchd, a login item or by hand, the watcher may have none of
+# them on PATH.
+cli_dirs() {
+  if [ -n "$ON_WINDOWS" ]; then
+    printf '%s\n' "$USER_HOME/.local/bin"
+    [ -n "${APPDATA:-}" ] && printf '%s\n' "$(cygpath -u "$APPDATA")/npm"
+    printf '%s\n' "$USER_HOME/.openclaw/bin"
+  else
+    printf '%s\n' "$HOME/.local/bin" "$HOME/.claude/local" "$HOME/.npm-global/bin" \
+      "$HOME/.bun/bin" "$HOME/.cargo/bin" "$HOME/.pi/agent/bin" \
+      /opt/homebrew/bin /home/linuxbrew/.linuxbrew/bin /usr/local/bin
+  fi
+}
+
+# The PATH a login shell has (nvm, asdf, mise and the like add theirs there),
+# read once per watcher and only when a CLI isn't on its own PATH. Bounded:
+# an rc file that waits for input is killed after 4 seconds.
+LOGIN_PATH=""
+read_login_path() {
+  local tmp pid i
+  [ -n "$LOGIN_PATH" ] || [ -n "$ON_WINDOWS" ] && return 0
+  LOGIN_PATH=:
+  tmp=$(mktemp "${TMPDIR:-/tmp}/filament-watch-path.XXXXXX") || return 0
+  "${SHELL:-/bin/sh}" -ilc 'printf "__FILAMENT_PATH__%s" "$PATH"' < /dev/null > "$tmp" 2>/dev/null &
+  pid=$!
+  for i in 1 2 3 4 5 6 7 8; do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.5
+  done
+  kill -9 "$pid" 2>/dev/null
+  wait "$pid" 2>/dev/null
+  LOGIN_PATH=$(sed -n 's/.*__FILAMENT_PATH__//p' "$tmp" | tail -1)
+  LOGIN_PATH=${LOGIN_PATH:-:}
+  rm -f "$tmp"
+}
+
+# An agent CLI by name: on PATH, in an installer's folder, then on a login
+# shell's PATH. Empty when it is nowhere.
+cli_bin() {
+  local d f
+  command -v "$1" 2>/dev/null && return 0
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    for f in "$d/$1" "$d/$1.exe"; do
+      [ -f "$f" ] && [ -x "$f" ] && { printf '%s' "$f"; return 0; }
+    done
+  done < <(cli_dirs; printf '%s\n' "$LOGIN_PATH" | tr ':' '\n')
+  return 0
+}
+
+# Puts a CLI's folder first on PATH, once: an npm install runs the node
+# beside it.
+cli_on_path() {
+  local d
+  [ -n "$1" ] || return 0
+  d=$(dirname "$1")
+  case ":$PATH:" in *":$d:"*) ;; *) PATH="$d:$PATH" ;; esac
 }
 
 # Where the Claude desktop app keeps its Claude Code, one folder a line. On
@@ -1442,15 +1505,24 @@ proc_command() {
   fi
 }
 
-# Stops a process. On Windows a session is a Windows process whose own
-# children a plain kill leaves running, so its whole tree goes.
+# Stops a process and everything it started: a plain kill leaves a
+# session's MCP servers and shells running when it doesn't end them itself.
 stop_pid() {
-  local winpid
+  local winpid all next p kids
   if [ -n "$ON_WINDOWS" ]; then
     winpid=$(cat "/proc/$1/winpid" 2>/dev/null)
     [ -n "$winpid" ] && taskkill //PID "$winpid" //T //F >/dev/null 2>&1 && return 0
   fi
-  kill "$1" 2>/dev/null
+  # The whole tree is found first, so nothing is reparented out of it as
+  # its parent goes.
+  all=$1 next=$1
+  while [ -n "$next" ]; do
+    kids=""
+    for p in $next; do kids="$kids $(pgrep -P "$p" 2>/dev/null | tr '\n' ' ')"; done
+    next=$(echo $kids)
+    all="$all $next"
+  done
+  kill $all 2>/dev/null
 }
 
 # Whether pid is a running filament-watch (not a pid reused by something else).
@@ -1581,7 +1653,7 @@ EOF2
 
 pi_loop() {
   local pi_dir="$AGENT_DIR/.pi-agent" fifo="$STATE/pi.in" base delay started ran rc cont
-  local bin=${FILAMENT_WATCH_PI:-$(command -v pi || true)}
+  local bin=${FILAMENT_WATCH_PI:-$(cli_bin pi)}
   [ -n "$bin" ] || die "no pi command found"
   [ -d "$pi_dir" ] || die "no Pi agent directory at $pi_dir"
   pi_project_files
@@ -1899,7 +1971,7 @@ missing_tools() {
   local missing="" t
   read_config
   if [ "$ENGINE" = pi ]; then
-    [ -n "${FILAMENT_WATCH_PI:-$(command -v pi || true)}" ] || missing="pi"
+    [ -n "${FILAMENT_WATCH_PI:-$(cli_bin pi)}" ] || missing="pi"
   else
     for t in jq curl; do command -v "$t" >/dev/null 2>&1 || missing="$missing $t"; done
     [ -n "$(engine_bin)" ] || missing="$missing $ENGINE"
