@@ -1404,6 +1404,103 @@ class WatchTests(unittest.TestCase):
         self.assertFalse((self.state / "lock").exists())
 
 
+    def test_migrate_moves_an_older_agent_that_isnt_running(self):
+        self.state.mkdir()
+        (self.state / "cursor").write_text("c0\n")
+        proc = self.run_watch(self.env, "migrate", "--json", str(self.folder))
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["result"], "moved", proc.stdout + proc.stderr)
+        home = self.home()
+        self.assertEqual(out["home"], str(home))
+        self.assertEqual(out["agent"], home.name)
+        self.assertFalse((self.agents / "tester.md").exists())
+        self.assertFalse(self.conf.exists())
+        self.assertEqual((home / ".filament-watch/cursor").read_text(), "c0\n")
+        # Moved, not started.
+        self.assertIsNone(out["pid"])
+        self.assertFalse((home / ".filament-watch/lock").exists())
+        self.assertFalse((home / ".filament-watch/starting").exists())
+        again = json.loads(self.run_watch(self.env, "migrate", "--json", str(self.folder)).stdout)
+        self.assertEqual(again["result"], "home")
+        self.assertEqual(again["home"], str(home))
+
+    def test_migrate_with_no_path_moves_every_older_agent_but_the_desktop_apps(self):
+        other = self.folder.parent / "Other"
+        other.mkdir()
+        (other / "filament-watch.conf").write_text("agent=other\nserver=filament-other\nengine=claude\n")
+        (self.agents / "other.md").write_text(f"---\nserver: filament-other\ndir: {other}\n---\n# Other\n")
+        listing = Path(self.env["HOME"]) / "Library/Application Support/electron-app"
+        listing.mkdir(parents=True)
+        (listing / "local-agent-sessions.json").write_text(json.dumps([{"dir": str(other), "runtime": "claude"}]))
+        self.canonical().parent.mkdir(parents=True)
+        shutil.copy(SCRIPT, self.canonical())
+        proc = subprocess.run([BASH, str(self.canonical()), "migrate", "--json"], env=self.env,
+                              cwd=self.folder, capture_output=True, text=True, timeout=60)
+        results = {r["dir"]: r for r in map(json.loads, proc.stdout.splitlines())}
+        self.assertEqual(results[str(self.folder)]["result"], "moved", proc.stdout + proc.stderr)
+        self.assertEqual(results[str(other)]["result"], "desktop_app")
+        self.assertEqual(self.home().name, results[str(self.folder)]["agent"])
+        self.assertTrue((self.agents / "other.md").exists())
+        # The desktop app moves its own, giving its token or saying it is the app.
+        app = subprocess.run([BASH, str(self.canonical()), "migrate", "--json", str(other)],
+                             env={**self.env, "FILAMENT_WATCH_DESKTOP": "1"},
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(json.loads(app.stdout)["result"], "moved", app.stdout + app.stderr)
+        self.assertFalse((self.agents / "other.md").exists())
+
+    def run_in_folder(self, env):
+        """An older agent's watcher, running in its folder as an older
+        `start` left it."""
+        proc = subprocess.Popen([BASH, str(self.watch), "run", str(self.folder)], env=env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: proc.returncode is None and proc.kill())
+        # Reaped as soon as it ends, as a shell would: a zombie still looks alive.
+        threading.Thread(target=proc.wait, daemon=True).start()
+        self.assertTrue(self.wait_for(lambda: "mode=" in self.run_mode()), self.run_mode())
+        return proc
+
+    def running_in_folder(self, env):
+        return json.loads(self.run_watch(env, "status", "--json", str(self.folder)).stdout)["running"]
+
+    def test_migrate_stops_a_running_older_agent_moves_it_and_starts_it_again(self):
+        env = self.desktop_env()
+        proc = self.run_in_folder(env)
+        self.addCleanup(lambda: self.run_watch(env, "stop", str(self.folder)))
+        out = self.run_watch(env, "migrate", "--json", str(self.folder))
+        result = json.loads(out.stdout)
+        self.assertEqual(result["result"], "moved", out.stdout + out.stderr)
+        self.assertTrue(self.wait_for(lambda: proc.returncode is not None))
+        home = self.home()
+        self.state = home / ".filament-watch"
+        self.assertTrue(self.wait_for(lambda: "mode=token" in self.run_mode()), self.run_mode())
+        status = json.loads(self.run_watch(env, "status", "--json", str(self.folder)).stdout)
+        self.assertEqual(status["home"], str(home))
+        self.assertTrue(status["running"])
+        # It took its token along for a later start from a terminal.
+        self.assertEqual((self.state / "token").read_text().strip(), "fmcp_testtoken")
+
+    def test_migrate_leaves_a_running_agent_it_cannot_start_again_as_it_ran(self):
+        env = self.desktop_env()
+        proc = self.run_in_folder(env)
+        terminal = {k: v for k, v in env.items() if k not in ("FILAMENT_AGENT_TOKEN", "FILAMENT_SERVER_URL")}
+        out = json.loads(self.run_watch(terminal, "migrate", "--json", str(self.folder)).stdout)
+        self.assertEqual(out["result"], "running")
+        self.assertTrue(self.running_in_folder(terminal))
+        self.assertTrue((self.agents / "tester.md").exists())
+        self.assertEqual(list(self.agents.glob("*/filament-agent.md")), [])
+
+    def test_migrate_leaves_a_busy_agent_for_its_next_start(self):
+        env = self.desktop_env()
+        proc = self.run_in_folder(env)
+        # A session still running: its wrapper's pid is alive, with no result.
+        (self.state / "runs/abc.spid").write_text(f"{os.getpid()}\n")
+        (self.state / "runs/abc.started").write_text(f"{int(time.time())}\n")
+        out = json.loads(self.run_watch(env, "migrate", "--json", str(self.folder)).stdout)
+        self.assertEqual(out["result"], "busy")
+        self.assertTrue(self.running_in_folder(env))
+        self.assertTrue((self.agents / "tester.md").exists())
+
+
 @unittest.skipUnless(shutil.which("jq"), "needs jq")
 class PiTests(unittest.TestCase):
     """For Pi, the watcher keeps one `pi --mode rpc` running on the folder's
@@ -1582,6 +1679,60 @@ class PiTests(unittest.TestCase):
         self.addCleanup(lambda: self.watch_cmd("stop"))
         self.assertTrue(self.wait_for(lambda: len(self.started()) >= 2), self.watch_cmd("status").stdout)
         self.assertEqual(self.started()[1]["args"], ["--mode", "rpc", "--continue"])
+
+
+    def desktop_pi(self):
+        """The desktop app's Pi agent from before homes: setup's name file
+        and the app's settings in its folder, and no agent file."""
+        (self.folder / ".filament-agent-name").write_text("My Pi Agent\n")
+        (self.folder / "filament-watch.conf").write_text("engine=pi\nagent=my-pi-agent\n")
+
+    def pi_home(self):
+        (home,) = [p.parent for p in Path(self.env["FILAMENT_AGENTS_DIR"]).glob("*/filament-agent.md")]
+        return home
+
+    def test_the_desktop_apps_older_pi_agent_moves_into_a_home_on_start(self):
+        self.desktop_pi()
+        state = self.folder / ".filament-watch"
+        state.mkdir()
+        (state / "keep").write_text("x")
+        proc = self.watch_cmd("start")
+        self.addCleanup(lambda: self.watch_cmd("stop"))
+        self.assertIn("started", proc.stdout, proc.stderr)
+        home = self.pi_home()
+        self.assertRegex(home.name, r"^[a-z0-9]{8}$")
+        self.assertEqual((home / "filament-agent.md").read_text(),
+                         f"---\nid: {home.name}\nserver: filament\nengine: pi\ndir: {self.folder}\n---\n# My Pi Agent\n")
+        conf = (home / "filament-watch.conf").read_text()
+        for line in (f"agent={home.name}", "server=filament", "engine=pi", f"dir={self.folder}"):
+            self.assertIn(line + "\n", conf)
+        self.assertFalse((self.folder / "filament-watch.conf").exists())
+        self.assertEqual((home / ".filament-watch/keep").read_text(), "x")
+        self.assertFalse(state.exists())
+        # Its Pi still runs on the folder's own agent directory, in the folder.
+        self.assertTrue(self.wait_for(lambda: self.started()))
+        run = self.started()[0]
+        self.assertEqual(run["agent_dir"], str(self.folder / ".pi-agent"))
+        self.assertEqual(run["cwd"], str(self.folder))
+        self.assertRegex(run["listener_id"], f":{home.name}$")
+        self.assertIn(str(home / "filament-agent.md"), (self.folder / ".pi/APPEND_SYSTEM.md").read_text())
+
+    def test_migrate_moves_the_desktop_apps_older_pi_agent(self):
+        self.desktop_pi()
+        proc = subprocess.run([BASH, str(self.watch), "migrate", "--json"],
+                              env={**self.env, "FILAMENT_WATCH_DESKTOP": "1"},
+                              capture_output=True, text=True, timeout=30)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["result"], "moved", proc.stdout + proc.stderr)
+        self.assertEqual(out["home"], str(self.pi_home()))
+        self.assertEqual(self.started(), [])
+        self.assertTrue((self.folder / ".pi-agent").is_dir())
+
+    def test_a_pi_folder_setup_didnt_make_stays_as_it_is(self):
+        out = json.loads(subprocess.run([BASH, str(self.watch), "migrate", "--json"], env=self.env,
+                                        capture_output=True, text=True, timeout=30).stdout)
+        self.assertEqual(out["result"], "nothing")
+        self.assertEqual(list(Path(self.env["FILAMENT_AGENTS_DIR"]).glob("*/filament-agent.md")), [])
 
 
 if __name__ == "__main__":

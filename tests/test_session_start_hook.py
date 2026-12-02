@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -17,6 +18,7 @@ case $1 in
   start) [ -n "$FAKE_START_FAILS" ] && { echo "filament-watch: needs jq" >&2; exit 1; }
          echo "filament-watch for x started (pid 4242); log: /log" ;;
   status) printf '{"running": true, "pid": 4242, "log": "%s/log", "desktop_app": false}\n' "$HOME" ;;
+  migrate) [ -n "$FAKE_MIGRATE_SLEEP" ] && sleep "$FAKE_MIGRATE_SLEEP" ;;
 esac
 '''
 
@@ -171,6 +173,36 @@ class SessionStartHookTests(unittest.TestCase):
         self.assertEqual(self.watch_calls()[0], f"start {self.folder}")
         self.assertIn("pid 4242", out)
 
+    def wait_for_call(self, call, seconds=10):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if call in self.watch_calls():
+                return True
+            time.sleep(0.1)
+        return False
+
+    def test_older_agents_anywhere_move_into_homes_once_the_hook_is_done(self):
+        legacy_agent_file(self.home, "sprocket", "filament-sprocket", self.other)
+        began = time.time()
+        self.assertEqual(self.run_hook(self.folder, FAKE_MIGRATE_SLEEP="5"), "")
+        # In the background: the session doesn't wait for it.
+        self.assertLess(time.time() - began, 4)
+        self.assertTrue(self.wait_for_call("migrate"), self.watch_calls())
+
+    def test_the_sweep_follows_the_hooks_own_start(self):
+        legacy_agent_file(self.home, "sprocket", "filament-sprocket", self.folder)
+        self.run_hook(self.folder)
+        self.assertTrue(self.wait_for_call("migrate"), self.watch_calls())
+        self.assertEqual(self.watch_calls()[:2], [f"start {self.folder}", f"status --json {self.folder}"])
+
+    def test_no_sweep_without_older_agents_or_in_a_watcher_session(self):
+        home_agent_file(self.home, "k7q2m9xd", self.folder)
+        self.run_hook(self.folder)
+        legacy_agent_file(self.home, "sprocket", "filament-sprocket", self.other)
+        self.run_hook(self.folder, FILAMENT_WATCH_SESSION="1")
+        time.sleep(1)
+        self.assertNotIn("migrate", self.watch_calls())
+
     def test_first_run_uses_the_name_file(self):
         (self.folder / ".filament-agent-name").write_text("Irena's agent\n")
         out = self.run_hook(self.folder)
@@ -261,3 +293,10 @@ class CodexSessionStartHookTests(SessionStartHookTests.__base__):
         home_agent_file(self.home, "k7q2m9xd", self.folder)
         self.assertEqual(self.run_codex_hook(self.other), "")
         self.assertEqual(self.watch_calls(), [])
+
+    def test_older_agents_move_into_homes_after_a_codex_chat_opens_too(self):
+        legacy_agent_file(self.home, "sprocket", "filament-sprocket", self.other)
+        began = time.time()
+        self.assertEqual(self.run_codex_hook(self.folder), "")
+        self.assertLess(time.time() - began, 4)
+        self.assertTrue(SessionStartHookTests.wait_for_call(self, "migrate"), self.watch_calls())

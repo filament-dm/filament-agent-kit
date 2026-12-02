@@ -13,7 +13,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-01.5"
+WATCH_VERSION="2026-12-01.6"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 AGENTS_DIR=${FILAMENT_AGENTS_DIR:-$HOME/.filament/agents}
@@ -50,6 +50,12 @@ Usage: filament-watch [command] [path]
            for another Filament; a running watcher starts again on it.
   install  Start it now and each time you log in (macOS).
   uninstall  Stop starting it at login, and stop it.
+  migrate  Move an older agent (its agent file ~/.filament/agents/<name>.md,
+           or a Pi agent the desktop app set up in its folder) into a home.
+           A running one is stopped for it and started again, unless it is
+           busy. The canonical copy given no path moves every older agent
+           in ~/.filament/agents.
+           --json for a program (one object an agent).
   version  Print this watcher's version.
 
 [path] is the agent's home (~/.filament/agents/<id>), the folder it works
@@ -305,21 +311,46 @@ load_folder() {
 # it needs no new sign-in. Each step is safe to run again, and none runs
 # while a watcher runs from the folder.
 move_into_home() {
-  local flat id engine
+  local flat id engine title
   [ -z "$AGENT_HOME" ] || return 0
-  [ "$(conf engine "$(default_engine)")" = pi ] && return 0
-  flat=$(agent_file_for "$AGENT_DIR") || return 0
   watch_pid >/dev/null && return 0
-  engine=$(conf engine "$(default_engine "$flat")")
-  id=$(new_id) || die "can't make a home in $AGENTS_DIR"
-  echo "filament-watch: moving $(basename "$flat" .md) into its home, $AGENTS_DIR/$id" >&2
-  # The agent file's rename is the step that makes the home the agent's.
-  mv "$flat" "$AGENTS_DIR/$id/filament-agent.md" || die "can't move $flat into $AGENTS_DIR/$id"
-  flat=$AGENTS_DIR/$id/filament-agent.md
-  [ -n "$(field "$flat" engine)" ] || set_field "$flat" engine "$engine"
-  [ -n "$(field "$flat" id)" ] || set_field "$flat" id "$id"
+  if flat=$(agent_file_for "$AGENT_DIR"); then
+    engine=$(conf engine "$(default_engine "$flat")")
+    id=$(new_id) || die "can't make a home in $AGENTS_DIR"
+    echo "filament-watch: moving $(basename "$flat" .md) into its home, $AGENTS_DIR/$id" >&2
+    # The agent file's rename is the step that makes the home the agent's.
+    mv "$flat" "$AGENTS_DIR/$id/filament-agent.md" || die "can't move $flat into $AGENTS_DIR/$id"
+    flat=$AGENTS_DIR/$id/filament-agent.md
+    [ -n "$(field "$flat" engine)" ] || set_field "$flat" engine "$engine"
+    [ -n "$(field "$flat" id)" ] || set_field "$flat" id "$id"
+  elif desktop_pi; then
+    # The desktop app's Pi agent from before homes has no agent file: one is
+    # written from its settings and setup's name file. Its .pi-agent stays
+    # in its folder, and its sign-in with it.
+    title=$(head -n 1 "$AGENT_DIR/.filament-agent-name" | tr -d '\r')
+    id=$(new_id) || die "can't make a home in $AGENTS_DIR"
+    echo "filament-watch: moving $NAME into its home, $AGENTS_DIR/$id" >&2
+    flat=$AGENTS_DIR/$id/filament-agent.md
+    printf -- '---\nid: %s\nserver: filament\nengine: pi\ndir: %s\n---\n# %s\n' \
+      "$id" "$AGENT_DIR" "${title:-$NAME}" > "$flat.tmp.$$" && mv "$flat.tmp.$$" "$flat" ||
+      { rm -f "$flat.tmp.$$"; rmdir "$AGENTS_DIR/$id"; die "can't write $flat"; }
+  else
+    return 0
+  fi
   load_agent "$AGENTS_DIR/$id"
   LISTENER_ID=$(listener_id)
+}
+
+# A Pi agent the desktop app set up in this folder before homes: Pi's agent
+# directory and setup's name file, and no agent file.
+desktop_pi() {
+  [ "$(conf engine "$(default_engine)")" = pi ] && [ -d "$AGENT_DIR/.pi-agent" ] &&
+    [ -f "$AGENT_DIR/.filament-agent-name" ]
+}
+
+# Whether an older agent here has anything to move into a home.
+movable() {
+  [ -z "$AGENT_HOME" ] && { agent_file_for "$AGENT_DIR" >/dev/null || desktop_pi; }
 }
 
 # A setting from filament-watch.conf, or its default.
@@ -1801,8 +1832,14 @@ missing_tools() {
 # One `start` at a time per agent, so two at once start one supervisor and
 # the second says it already runs.
 start_lock() {
-  local tries=0
+  local tries=0 home
   while ! mkdir "$STATE/starting" 2>/dev/null; do
+    # Moved into its home meanwhile (a `migrate`): carried on from there.
+    if [ -z "$AGENT_HOME" ] && [ ! -d "$STATE" ] && home=$(home_for "$AGENT_DIR"); then
+      load_home "$home"
+      LISTENER_ID=$(listener_id)
+      continue
+    fi
     if [ -n "$(find "$STATE/starting" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
       rm -rf "$STATE/starting"
       continue
@@ -1890,6 +1927,93 @@ stop_cmd() {
   fi
   rm -f "$STATE/released"
   say_started stopped "stopped filament-watch for $NAME"
+  return 0
+}
+
+# Whether a running watcher is in the middle of work: a session running or
+# work queued, or (Pi) a session written to in the last two minutes.
+busy() {
+  local spid
+  if [ "$(conf engine "$(default_engine)")" = pi ]; then
+    [ -n "$(find "$AGENT_DIR/.pi-agent/sessions" -name '*.jsonl' -mmin -2 2>/dev/null | head -n 1)" ]
+    return
+  fi
+  queued_any && return 0
+  for spid in "$STATE"/runs/*.spid; do
+    [ -f "$spid" ] && [ ! -f "${spid%.spid}.rc" ] && return 0
+  done
+  return 1
+}
+
+# Moves an older agent into its home. A running one is stopped for the move
+# and started again, unless it is busy, or it waits by a token that this
+# call doesn't have: those move on their next start.
+migrate_cmd() {
+  local mode was=""
+  if [ -n "$AGENT_HOME" ]; then
+    say_started home "$NAME has its home, $AGENT_HOME"
+    return 0
+  fi
+  if ! movable; then
+    say_started nothing "$NAME has no agent file to move into a home"
+    return 0
+  fi
+  # The released desktop app runs it in its folder; the app moves its own.
+  if [ -z "${FILAMENT_AGENT_TOKEN:-}" ] && [ -z "${FILAMENT_WATCH_DESKTOP:-}" ] && desktop_app_runs; then
+    say_started desktop_app "the Filament desktop app runs $NAME; it moves it into a home"
+    return 0
+  fi
+  # Its login item names the folder's state: installing again moves both.
+  if login_ours; then
+    say_started login_item "$NAME starts at login; filament-watch install moves it into a home"
+    return 0
+  fi
+  if watch_pid >/dev/null || sup_pid >/dev/null; then
+    mode=$(tget "$STATE/run-info" mode)
+    if busy; then
+      say_started busy "$NAME is answering work; it moves into a home when it next starts"
+      return 0
+    fi
+    if [ "$mode" = token ] && [ -z "${FILAMENT_AGENT_TOKEN:-}" ]; then
+      say_started running "$NAME waits by a token this start doesn't have; it moves into a home when it next starts"
+      return 0
+    fi
+    start_lock || start_failed 1 failed "another start for $NAME is still going; try again"
+    stop_and_wait || start_failed 1 failed "filament-watch for $NAME didn't stop for its move; try again"
+    was=1
+  else
+    start_lock || start_failed 1 failed "another start for $NAME is still going; try again"
+  fi
+  install_canonical
+  move_into_home
+  rm -rf "$STATE/starting"
+  trap - EXIT
+  if [ -n "$was" ]; then
+    (JSON=0 start_cmd) >/dev/null 2>&1
+    if watch_pid >/dev/null || sup_pid >/dev/null; then
+      say_started moved "moved $NAME into its home, $AGENT_HOME, and started it again"
+    else
+      start_failed 1 failed "moved $NAME into its home, $AGENT_HOME, but it didn't start again; see $STATE/log"
+    fi
+    return 0
+  fi
+  say_started moved "moved $NAME into its home, $AGENT_HOME"
+}
+
+# Every older agent whose agent file is in ~/.filament/agents, each moved
+# as `migrate <its folder>` would. One line (or JSON object) each.
+migrate_all() {
+  local f d
+  for f in "$AGENTS_DIR"/*.md; do
+    [ -f "$f" ] || continue
+    d=$(field "$f" dir)
+    [ -n "$d" ] && [ -d "$d" ] || continue
+    if [ "$JSON" = 1 ]; then
+      FILAMENT_WATCH_FOLDER="" "$BASH" "$SELF" migrate --json "$d"
+    else
+      FILAMENT_WATCH_FOLDER="" "$BASH" "$SELF" migrate "$d"
+    fi
+  done
   return 0
 }
 
@@ -2255,7 +2379,7 @@ main() {
   case $CMD in
     version) echo "filament-watch $WATCH_VERSION"; exit 0 ;;
     -h | --help | help) usage; exit 0 ;;
-    run | start | stop | status | login | install | uninstall | supervise) ;;
+    run | start | stop | status | login | install | uninstall | supervise | migrate) ;;
     *) usage >&2; exit 2 ;;
   esac
   [ $# -gt 0 ] && shift
@@ -2264,14 +2388,20 @@ main() {
   while [ $# -gt 0 ]; do
     arg=$1
     case $arg in
-      --json) case $CMD in status | start | stop) JSON=1 ;; *) usage >&2; exit 2 ;; esac ;;
+      --json) case $CMD in status | start | stop | migrate) JSON=1 ;; *) usage >&2; exit 2 ;; esac ;;
       --server) [ "$CMD" = login ] && [ $# -gt 1 ] || { usage >&2; exit 2; }; LOGIN_SERVER=$2; shift ;;
       *) [ -z "$path" ] || { usage >&2; exit 2; }; path=$arg ;;
     esac
     shift
   done
   # Before an older agent's folder copy becomes a shim.
-  case $CMD in start | install | login) install_canonical ;; esac
+  case $CMD in start | install | login | migrate) install_canonical ;; esac
+  # The canonical copy with no path: every older agent.
+  if [ "$CMD" = migrate ] && [ -z "$path" ] && [ -z "${FILAMENT_WATCH_FOLDER:-}" ] &&
+    [ "$HERE" = "$(cd "$(dirname "$CANONICAL")" 2>/dev/null && pwd -P)" ]; then
+    migrate_all
+    exit 0
+  fi
   load_agent "${path:-$(default_path)}"
   LISTENER_ID=$(listener_id)
   case $CMD in
@@ -2282,6 +2412,7 @@ main() {
     login) sign_in_cmd ;;
     install) install_login ;;
     uninstall) uninstall_login ;;
+    migrate) migrate_cmd ;;
     status) status_cmd ;;
   esac
 }

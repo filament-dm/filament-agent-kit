@@ -63,6 +63,15 @@ watcher() {
 
 command=/filament:filament-agent
 
+# Older agents (an agent file ~/.filament/agents/<name>.md) move into homes,
+# in the background once this hook is done, so one nobody opens a session in
+# moves too. Never for a session the watcher started.
+sweep() {
+  [ -x "$canonical" ] && ls "$agents"/*.md >/dev/null 2>&1 || return 0
+  nohup "$canonical" migrate </dev/null >/dev/null 2>&1 &
+}
+[ -n "${FILAMENT_WATCH_SESSION:-}" ] || trap sweep EXIT
+
 # A session filament-watch started is the agent's own.
 [ -n "${FILAMENT_WATCH_SESSION:-}" ] && exit 0
 

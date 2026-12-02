@@ -30,7 +30,7 @@ and `refused`. Its title, `# <name>`, is the agent's name; no path holds the
 name, so a rename moves nothing. The connect skills and the desktop app
 write the frontmatter and title; the agent's first session writes the rest.
 
-`run`, `start`, `stop`, `status`, `install` and `uninstall` take a path: the
+`run`, `start`, `stop`, `status`, `install`, `uninstall` and `migrate` take a path: the
 home, the folder its `dir:` names, or an older agent's folder. Without one, a
 folder's copy takes its own folder and the canonical copy the current one.
 The home is found by its own `filament-agent.md`, else by the
@@ -57,7 +57,26 @@ Renaming the agent file is the step that makes the home the agent's; any
 command that finds a home with the settings or state still in its folder
 finishes steps 3 and 4. None of it runs while a watcher runs from the
 folder, nor for an agent the desktop app lists, which the app moves itself.
-A Pi folder stays as it is.
+
+A Pi agent the desktop app set up before homes has no agent file: its folder
+holds `.pi-agent/`, setup's `.filament-agent-name` and settings saying
+`engine=pi`. Step 2 writes it one instead, with `id:`, `server: filament`,
+`engine: pi`, `dir:` and the name file's name as its title. `.pi-agent/`
+stays in the folder, so its sign-in does too. A Pi folder setup didn't make
+stays as it is.
+
+`migrate [path]` moves an older agent without waiting for its next start.
+One that isn't running just moves. A running one is stopped, moved and
+started again, unless a session is running or work is queued (Pi: its
+session was written in the last two minutes), or it waits by a token this
+call doesn't have; those say so and move on their next start. Given no
+path, the canonical copy migrates every older agent whose agent file is in
+`~/.filament/agents`. The plugin's session-start hook runs that in the
+background once it is done, so an agent nobody opens a session in moves
+too; the desktop app runs `migrate <folder>` with each older agent's token
+at launch. `--json` prints one object an agent, `result` being `moved`,
+`home` (it has one), `nothing` (nothing to move), `desktop_app`,
+`login_item` (`install` moves it), `busy`, `running` or `failed`.
 
 ## Keeping it running
 
