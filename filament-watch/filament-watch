@@ -9,11 +9,12 @@
 # (.filament-watch/). Its sessions run in the folder its agent file's dir:
 # names, the home itself unless one was picked. An older agent keeps its
 # settings and state in its folder until `start` moves them into a home.
-# Runs on bash 3.2 (macOS's) and later. Needs curl and jq.
+# Runs on bash 3.2 (macOS's) and later, and on Windows under Git Bash.
+# Needs curl and jq.
 
 set -u
 
-WATCH_VERSION="2026-12-02.3"
+WATCH_VERSION="2026-12-02.4"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -1357,8 +1358,11 @@ FIRST_PID=""
 # Codex's sandbox for the owner's work: its folder, ~/.filament (its agent
 # file) and the network.
 codex_write_args() {
+  local root="$USER_HOME/.filament"
+  # A native Codex on Windows takes C:/… (from #128), not Git Bash's /c/….
+  [ -n "$ON_WINDOWS" ] && root=$(cygpath -m "$root")
   printf '%s\n' -c 'sandbox_mode="workspace-write"' -c 'sandbox_workspace_write.network_access=true' \
-    -c "sandbox_workspace_write.writable_roots=[$(jq -nc --arg d "$(native_path "$USER_HOME/.filament")" '$d')]"
+    -c "sandbox_workspace_write.writable_roots=[$(jq -nc --arg d "$root" '$d')]"
 }
 
 first_run_failed() {
