@@ -13,12 +13,26 @@
 
 set -u
 
-WATCH_VERSION="2026-12-01.6"
+WATCH_VERSION="2026-12-02.1"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
-AGENTS_DIR=${FILAMENT_AGENTS_DIR:-$HOME/.filament/agents}
+# Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
+case $(uname -s 2>/dev/null) in MINGW* | MSYS* | CYGWIN*) ON_WINDOWS=1 ;; *) ON_WINDOWS="" ;; esac
+# The home Claude Code, Codex and the desktop app use: on Windows the profile
+# folder (%USERPROFILE%, Node's os.homedir()), even when HOME is set elsewhere.
+USER_HOME=$HOME
+[ -n "$ON_WINDOWS" ] && [ -n "${USERPROFILE:-}" ] && USER_HOME=$(cygpath -u "$USERPROFILE")
+# A native jq.exe (the desktop app's) ends -r lines with \r\n, which bash
+# keeps; -b (--binary) gives plain \n. A function, so jq -e's status stands.
+if [ -n "$ON_WINDOWS" ] && command jq -b -n 1 >/dev/null 2>&1; then
+  jq() { command jq -b "$@"; }
+fi
+# A path as a Windows program reads it (C:\...); unchanged elsewhere.
+native_path() { if [ -n "$ON_WINDOWS" ]; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+# ~/.filament: on Windows %USERPROFILE%\.filament, as the desktop app reads it.
+AGENTS_DIR=${FILAMENT_AGENTS_DIR:-$USER_HOME/.filament/agents}
 # The copy every agent runs; a folder's copy is a shim that runs this one.
-CANONICAL="$HOME/.filament/bin/filament-watch"
+CANONICAL="$USER_HOME/.filament/bin/filament-watch"
 # The marker a session's steering message starts with (see event_text).
 STEER_MARK="STEERING from filament-watch"
 
@@ -263,7 +277,7 @@ is_shim() { ! grep -q '^WATCH_VERSION=' "$1" 2>/dev/null; }
 write_shim() {
   cat > "$1.tmp.$$" <<'SHIM'
 #!/usr/bin/env bash
-w="$HOME/.filament/bin/filament-watch"; [ -x "$w" ] || { echo "filament-watch: $w is missing; see https://filament.dm/agents/watch.md" >&2; exit 1; }; FILAMENT_WATCH_FOLDER=$(cd "$(dirname "$0")" && pwd -P) exec "$w" "$@"
+r=$HOME; case $(uname -s 2>/dev/null) in MINGW* | MSYS* | CYGWIN*) [ -n "${USERPROFILE:-}" ] && r=$(cygpath -u "$USERPROFILE") ;; esac; w="$r/.filament/bin/filament-watch"; [ -x "$w" ] || { echo "filament-watch: $w is missing; see https://filament.dm/agents/watch.md" >&2; exit 1; }; FILAMENT_WATCH_FOLDER=$(cd "$(dirname "$0")" && pwd -P) exec "$w" "$@"
 SHIM
   chmod 755 "$1.tmp.$$" && mv -f "$1.tmp.$$" "$1"
 }
@@ -332,7 +346,7 @@ move_into_home() {
     echo "filament-watch: moving $NAME into its home, $AGENTS_DIR/$id" >&2
     flat=$AGENTS_DIR/$id/filament-agent.md
     printf -- '---\nid: %s\nserver: filament\nengine: pi\ndir: %s\n---\n# %s\n' \
-      "$id" "$AGENT_DIR" "${title:-$NAME}" > "$flat.tmp.$$" && mv "$flat.tmp.$$" "$flat" ||
+      "$id" "$(native_path "$AGENT_DIR")" "${title:-$NAME}" > "$flat.tmp.$$" && mv "$flat.tmp.$$" "$flat" ||
       { rm -f "$flat.tmp.$$"; rmdir "$AGENTS_DIR/$id"; die "can't write $flat"; }
   else
     return 0
@@ -385,18 +399,40 @@ read_config() {
   CODEX_BIN=${FILAMENT_WATCH_CODEX:-$(command -v codex || true)}
 }
 
-# The Claude Code inside the Claude desktop app, which puts no `claude` on the
-# path. Its folder is named for its version: the highest is looked up each
-# time rather than kept, as the desktop app's own scan picks it.
-desktop_claude() {
-  local root=${FILAMENT_WATCH_CLAUDE_DESKTOP:-$HOME/Library/Application Support/Claude/claude-code}
-  local version bin
-  for version in $(cd "$root" 2>/dev/null && ls -d -- */ 2>/dev/null | tr -d / |
-    grep -E '^[0-9]+(\.[0-9]+)*$' | sort -t. -k1,1nr -k2,2nr -k3,3nr -k4,4nr); do
-    for bin in "$root/$version"/*/claude.app/Contents/MacOS/claude; do
-      [ -x "$bin" ] && { printf '%s' "$bin"; return 0; }
+# Where the Claude desktop app keeps its Claude Code, one folder a line. On
+# Windows the store (MSIX) app's is %LOCALAPPDATA%\Claude-Data\claude_<publisher>\
+# claude-code, the installer's %APPDATA%\Claude\claude-code: the folders the
+# desktop app's own scan (desktopClaudeRoots) looks in, in its order.
+desktop_claude_roots() {
+  local d
+  if [ -n "${FILAMENT_WATCH_CLAUDE_DESKTOP:-}" ]; then
+    printf '%s\n' "$FILAMENT_WATCH_CLAUDE_DESKTOP"
+  elif [ -n "$ON_WINDOWS" ]; then
+    for d in "$(cygpath -u "${LOCALAPPDATA:-$USERPROFILE\\AppData\\Local}")"/Claude-Data/claude_*/claude-code; do
+      [ -d "$d" ] && printf '%s\n' "$d"
     done
-  done
+    printf '%s\n' "$(cygpath -u "${APPDATA:-$USERPROFILE\\AppData\\Roaming}")/Claude/claude-code"
+  else
+    printf '%s\n' "$HOME/Library/Application Support/Claude/claude-code"
+  fi
+}
+
+# The Claude Code inside the Claude desktop app, which puts no `claude` on the
+# path: <version>/<build>/claude.app/Contents/MacOS/claude, on Windows
+# <version>/<build>/claude.exe. Its folder is named for its version: the
+# highest is looked up each time rather than kept, as the desktop app's own
+# scan picks it.
+desktop_claude() {
+  local root version bin exe=claude.app/Contents/MacOS/claude
+  [ -n "$ON_WINDOWS" ] && exe=claude.exe
+  while IFS= read -r root; do
+    for version in $(cd "$root" 2>/dev/null && ls -d -- */ 2>/dev/null | tr -d / |
+      grep -E '^[0-9]+(\.[0-9]+)*$' | sort -t. -k1,1nr -k2,2nr -k3,3nr -k4,4nr); do
+      for bin in "$root/$version"/*/"$exe"; do
+        [ -x "$bin" ] && { printf '%s' "$bin"; return 0; }
+      done
+    done
+  done < <(desktop_claude_roots)
   return 1
 }
 
@@ -426,10 +462,15 @@ hash_key() {
 }
 
 new_uuid() {
+  local h
   if command -v uuidgen >/dev/null 2>&1; then
     uuidgen | tr '[:upper:]' '[:lower:]'
-  else
+  elif [ -r /proc/sys/kernel/random/uuid ]; then
     cat /proc/sys/kernel/random/uuid
+  else
+    # Git Bash has neither: a version 4 UUID from /dev/urandom.
+    h=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+    printf '%s-%s-4%s-%x%s-%s\n' "${h:0:8}" "${h:8:4}" "${h:13:3}" $(((0x${h:16:1} & 3) | 8)) "${h:17:3}" "${h:20:12}"
   fi
 }
 
@@ -1254,7 +1295,7 @@ FIRST_PID=""
 # file) and the network.
 codex_write_args() {
   printf '%s\n' -c 'sandbox_mode="workspace-write"' -c 'sandbox_workspace_write.network_access=true' \
-    -c "sandbox_workspace_write.writable_roots=[$(jq -nc --arg d "$HOME/.filament" '$d')]"
+    -c "sandbox_workspace_write.writable_roots=[$(jq -nc --arg d "$(native_path "$USER_HOME/.filament")" '$d')]"
 }
 
 first_run_failed() {
@@ -1328,7 +1369,7 @@ first_run() {
       # guide installs on its own has no plugin prefix.
       local command=/filament:filament-agent
       [ -f "$AGENT_DIR/.claude/skills/filament-agent/SKILL.md" ] ||
-        [ -f "$HOME/.claude/skills/filament-agent/SKILL.md" ] && command=/filament-agent
+        [ -f "$USER_HOME/.claude/skills/filament-agent/SKILL.md" ] && command=/filament-agent
       cmd=(env -u FILAMENT_AGENT_TOKEN "$bin" -p "$command $NAME"
         --append-system-prompt "$FIRST_NOTE" --permission-mode "$PRINCIPAL_PERMISSION"
         --allowedTools "mcp__${SERVER}" --output-format json)
@@ -1391,10 +1432,20 @@ own_the_start() {
 
 # --- The watcher ---------------------------------------------------------------
 
+# A process's command line: from /proc where there is one (Git Bash's ps has
+# no -o), else from ps.
+proc_command() {
+  if [ -r "/proc/$1/cmdline" ]; then
+    tr '\0' ' ' < "/proc/$1/cmdline"
+  else
+    ps -p "$1" -o command= 2>/dev/null
+  fi
+}
+
 # Whether pid is a running filament-watch (not a pid reused by something else).
 is_watcher() {
   [ -n "$1" ] && kill -0 "$1" 2>/dev/null &&
-    ps -p "$1" -o command= 2>/dev/null | grep -q filament-watch
+    proc_command "$1" | grep -q filament-watch
 }
 
 acquire_lock() {
@@ -1413,6 +1464,10 @@ acquire_lock() {
     rm -rf "$STATE/lock"
   done
   echo $$ > "$STATE/lock/pid"
+  # The desktop app on Windows tells a watcher run from elsewhere by its
+  # Windows pid (watchedElsewhereOnWindows reads lock/winpid).
+  [ -n "$ON_WINDOWS" ] && [ -r "/proc/$$/winpid" ] && cat "/proc/$$/winpid" > "$STATE/lock/winpid"
+  return 0
 }
 
 # Exits 0, or 3 when Filament refused the agent (the desktop app then stops
@@ -1431,7 +1486,7 @@ shutdown() {
     [ -f "$pidf" ] || continue
     pid=$(cat "$pidf")
     # Left by a run that crashed, a pid may be another program's by now.
-    ps -p "$pid" -o command= 2>/dev/null | grep -q "$(basename "$(engine_bin)")" &&
+    proc_command "$pid" | grep -q "$(basename "$(engine_bin)")" &&
       kill "$pid" 2>/dev/null
   done
   # With a token it gives its lease back itself, so the agent's next listener
@@ -2096,8 +2151,10 @@ login_ours() {
 # Whether the desktop app runs the agent in this folder. Each flavor of the
 # app lists the folders it runs in its own data folder.
 desktop_app_runs() {
-  local f d
-  for f in "$HOME/Library/Application Support"/{electron-app,"Filament Alpha","Filament Beta"}/{local-agent-sessions,claude-agents}.json; do
+  local f d data="$HOME/Library/Application Support"
+  # Electron's userData on Windows is under %APPDATA%.
+  [ -n "$ON_WINDOWS" ] && data=$(cygpath -u "${APPDATA:-$USERPROFILE\\AppData\\Roaming}")
+  for f in "$data"/{electron-app,"Filament Alpha","Filament Beta"}/{local-agent-sessions,claude-agents}.json; do
     [ -f "$f" ] || continue
     while IFS= read -r d; do
       [ -n "$d" ] || continue
@@ -2280,7 +2337,7 @@ register_server() {
       rm -f "$STATE/.register"
       ;;
     codex)
-      file="${CODEX_HOME:-$HOME/.codex}/config.toml"
+      file="${CODEX_HOME:-$USER_HOME/.codex}/config.toml"
       # Codex keeps every server in one file, so the entry goes by the
       # agent's server name alone. An older entry, such as a browser
       # sign-in's, goes first.
