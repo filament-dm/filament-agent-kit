@@ -13,7 +13,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-02.1"
+WATCH_VERSION="2026-12-02.2"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -1040,7 +1040,7 @@ reap() {
     if [ $(($(now) - started)) -gt "$TIMEOUT" ]; then
       pid=$(cat "$base.pid" 2>/dev/null)
       log "stopping $id after ${TIMEOUT}s"
-      [ -n "$pid" ] && kill "$pid" 2>/dev/null
+      [ -n "$pid" ] && stop_pid "$pid"
     fi
   done
 }
@@ -1392,7 +1392,7 @@ first_run() {
   while kill -0 "$FIRST_PID" 2>/dev/null; do
     if [ $(($(now) - started)) -gt "$TIMEOUT" ]; then
       log "stopping the first session after ${TIMEOUT}s"
-      kill "$FIRST_PID" 2>/dev/null
+      stop_pid "$FIRST_PID"
     fi
     sleep 1
   done
@@ -1442,6 +1442,17 @@ proc_command() {
   fi
 }
 
+# Stops a process. On Windows a session is a Windows process whose own
+# children a plain kill leaves running, so its whole tree goes.
+stop_pid() {
+  local winpid
+  if [ -n "$ON_WINDOWS" ]; then
+    winpid=$(cat "/proc/$1/winpid" 2>/dev/null)
+    [ -n "$winpid" ] && taskkill //PID "$winpid" //T //F >/dev/null 2>&1 && return 0
+  fi
+  kill "$1" 2>/dev/null
+}
+
 # Whether pid is a running filament-watch (not a pid reused by something else).
 is_watcher() {
   [ -n "$1" ] && kill -0 "$1" 2>/dev/null &&
@@ -1479,15 +1490,15 @@ shutdown() {
   SHUTTING_DOWN=1
   trap '' TERM INT
   log "stopping"
-  [ -n "$PI_PID" ] && kill "$PI_PID" 2>/dev/null
+  [ -n "$PI_PID" ] && stop_pid "$PI_PID"
   [ -n "$PI_MARKER" ] && rm -f "$PI_MARKER"
-  [ -n "$FIRST_PID" ] && kill "$FIRST_PID" 2>/dev/null
+  [ -n "$FIRST_PID" ] && stop_pid "$FIRST_PID"
   for pidf in "$STATE"/runs/*.pid; do
     [ -f "$pidf" ] || continue
     pid=$(cat "$pidf")
     # Left by a run that crashed, a pid may be another program's by now.
-    proc_command "$pid" | grep -q "$(basename "$(engine_bin)")" &&
-      kill "$pid" 2>/dev/null
+    proc_command "$pid" | grep -q "$(basename "$(engine_bin)" .exe)" &&
+      stop_pid "$pid"
   done
   # With a token it gives its lease back itself, so the agent's next listener
   # need not wait for it to run out. `stop` gives back a wake-mode one.
@@ -1581,10 +1592,12 @@ pi_loop() {
   acquire_lock
   [ -t 2 ] && LOG_TEE=1
   trap shutdown TERM INT
-  rm -f "$fifo"
-  mkfifo -m 600 "$fifo" || die "can't make $fifo"
-  # Held open read-write, so Pi's stdin never ends while the watcher runs.
-  exec 3<>"$fifo"
+  if [ -z "$ON_WINDOWS" ]; then
+    rm -f "$fifo"
+    mkfifo -m 600 "$fifo" || die "can't make $fifo"
+    # Held open read-write, so Pi's stdin never ends while the watcher runs.
+    exec 3<>"$fifo"
+  fi
   run_info pi
   PI_MARKER="$pi_dir/filament-watch.json"
   printf '{"pid":%s,"listener_id":"%s"}\n' "$$" "$LISTENER_ID" > "$PI_MARKER.tmp.$$" && mv -f "$PI_MARKER.tmp.$$" "$PI_MARKER"
@@ -1595,7 +1608,17 @@ pi_loop() {
     cont=""
     ls "$pi_dir"/sessions/*/*.jsonl >/dev/null 2>&1 && cont=--continue
     started=$(now)
-    (cd "$AGENT_DIR" && PI_CODING_AGENT_DIR="$pi_dir" exec "$bin" --mode rpc $cont) < "$fifo" > /dev/null &
+    if [ -n "$ON_WINDOWS" ]; then
+      # A native Pi reads Git Bash's FIFO as already ended. A pipe from a
+      # loop keeps its stdin open instead, and the loop ends with Pi.
+      rm -f "$STATE/pi.done"
+      (cd "$AGENT_DIR" && {
+        while [ ! -e "$STATE/pi.done" ]; do sleep 2; done |
+          { PI_CODING_AGENT_DIR="$pi_dir" "$bin" --mode rpc $cont; rc=$?; : > "$STATE/pi.done"; exit "$rc"; }
+      }) > /dev/null &
+    else
+      (cd "$AGENT_DIR" && PI_CODING_AGENT_DIR="$pi_dir" exec "$bin" --mode rpc $cont) < "$fifo" > /dev/null &
+    fi
     PI_PID=$!
     log "started pi (pid $PI_PID)${cont:+, continuing its session}"
     while kill -0 "$PI_PID" 2>/dev/null; do
