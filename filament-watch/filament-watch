@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-02.4"
+WATCH_VERSION="2026-12-02.5"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -398,7 +398,11 @@ read_config() {
   REACTIONS=$(conf reactions off)
   command -v "$ENGINE" >/dev/null 2>&1 || read_login_path
   CLAUDE_BIN=${FILAMENT_WATCH_CLAUDE:-$(cli_bin claude)}
-  [ -n "$CLAUDE_BIN" ] || CLAUDE_BIN=$(desktop_claude || true)
+  CLAUDE_IN_APP=""
+  if [ -z "$CLAUDE_BIN" ]; then
+    CLAUDE_BIN=$(desktop_claude || true)
+    [ -n "$CLAUDE_BIN" ] && CLAUDE_IN_APP=1
+  fi
   CODEX_BIN=${FILAMENT_WATCH_CODEX:-$(cli_bin codex)}
   cli_on_path "$(engine_bin)"
 }
@@ -502,6 +506,13 @@ desktop_claude() {
 
 engine_bin() {
   if [ "$ENGINE" = codex ]; then printf '%s' "$CODEX_BIN"; else printf '%s' "$CLAUDE_BIN"; fi
+}
+
+# The desktop app's Claude Code may have only the app's sign-in, which a
+# session run outside the app can't use: every session would fail on it.
+claude_signed_in() {
+  [ "$ENGINE" = claude ] && [ -n "$CLAUDE_IN_APP" ] || return 0
+  "$CLAUDE_BIN" auth status >/dev/null 2>&1
 }
 
 # --- Small state files --------------------------------------------------------
@@ -1723,6 +1734,7 @@ watch_loop() {
   command -v curl >/dev/null 2>&1 || die "needs curl"
   set_transport
   [ -n "$(engine_bin)" ] || die "no $ENGINE command found"
+  claude_signed_in || die "Claude Code isn't signed in to Claude; run: \"$CLAUDE_BIN\" auth login"
   acquire_lock
   save_token
   rm -f "$STATE/released"
