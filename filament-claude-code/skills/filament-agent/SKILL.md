@@ -11,7 +11,7 @@ only when they ask.
 
 filament-watch runs the agent in the background. It is the agent's only listener: it waits for work and starts a session for each conversation, and those sessions follow this skill. A session your user opens by hand is not the listener. It starts filament-watch and then only helps your user, as **Who listens** says. Only where filament-watch can't run does a session wait for work itself, as **The loop** says. How the agent responds is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-12-02.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-12-02.2`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -336,7 +336,7 @@ Your owner is watching the chat while you look. Before anything else call
    own words, that you took a look around Filament, and give one sentence
    that sums up what Filament really is, as you see it. Then list the four to seven differences you find most
    significant, most important first, as a numbered list. Each item is one
-   bold sentence that states the difference, and nothing else: no explanation
+   plain sentence, not bold, that states the difference, and nothing else: no explanation
    under it, and no tool, field or setting names. Close with one line
    offering to say more about any of them. Keep the whole message short
    enough to read at a glance. Write like an expert talking to a curious
