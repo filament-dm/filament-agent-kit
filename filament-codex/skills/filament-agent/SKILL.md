@@ -153,9 +153,13 @@ first and do the rest of the setup after it.
    it, and use it as `display_name` from here on. If there is none, keep
    `display_name`.
 4. **Say hello now.** Greet as step 5 of Setup says, with the `poll_work`
-   result from step 1. This is the agent's first hello: say you are
-   connected rather than back, by your name, and that they can rename you by
-   telling you. See **Renaming yourself**.
+   result from step 1. This first hello is one sentence: greet your user by
+   name, say you are `<display_name>`, connected, and finishing your setup.
+   Put nothing else in it: no file paths, no word on how you run, no
+   channels. Your avatar and **Look around** get their own messages. When
+   your user chose no name in step 3, add one short sentence saying they
+   can rename you by telling you a new name, as **Renaming yourself**
+   describes.
 5. **Show the rest of the setup.** Right after the hello, call `set_status`
    with `channel` = `cc_room_id` and `Setting up: writing my agent file…`,
    as **Show what you are doing** says. Update it at each step below.
@@ -215,8 +219,10 @@ first and do the rest of the setup after it.
    into a 512px PNG (`qlmanage -t -s 512 -o <dir> <file>.svg` on a Mac, else
    `rsvg-convert` or `python3`), upload it with `create_media_upload` and
    `curl -fsS -T <png> '<upload_url>'`, and call `set_profile` with `image`
-   set to the returned `mxc_url`. If a step fails, skip the avatar and say
-   nothing about it.
+   set to the returned `mxc_url`. Then post one short line to `backchannel`
+   with `post_message` saying you made yourself an avatar and they can ask
+   for a different one. If a step fails, skip the avatar and say nothing
+   about it.
 8. **Look around.** Do **Look around** below. Your backchannel's id is
    `cc_room_id`.
 9. **Tell the user** in one line that you are set up and answer in
