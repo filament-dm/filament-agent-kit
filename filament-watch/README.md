@@ -324,8 +324,9 @@ settings).
 - Codex sessions use the agent's server as Codex's config registers it (the
   desktop app and the connect skill both register it there).
 - An agent the older Pi guide set up lives in the owner's `~/.pi/agent`,
-  where `start` can't find it; the Pi guide's **Moving an older setup**
-  moves it into a home.
+  where `start` can't find it. Filament's Pi package (0.2.2 and later)
+  moves it into a home when that Pi next starts; the Pi guide's **Moving an
+  older setup** does the same by hand.
 
 ## Tests
 

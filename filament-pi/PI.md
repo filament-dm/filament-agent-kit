@@ -1,6 +1,6 @@
 ---
 guide_id: pi
-version: "2026-12-01.2"
+version: "2026-12-01.3"
 ---
 
 # Connect a Pi agent to Filament
@@ -140,6 +140,8 @@ End your turn with this message, and nothing after it:
 ## Moving an older setup
 
 An older version of this guide made your user's everyday Pi the agent: the `filament` server and Filament's package in `~/.pi/agent`, and the package's state in `~/.pi/agent/filament/`. These steps move that agent into a home of its own under filament-watch, with its sign-in and state, so it stays the same agent and needs no new sign-in.
+
+Filament's package 0.2.2 and later makes this same move by itself the next time that Pi starts, unless its `filament.json` says `"move": false`. When `~/.pi/agent/filament/paused.json` says `moved to filament-watch`, the agent has moved already: skip these steps.
 
 1. Run Part B's command. `<home>` and `<id>` are the new home's.
 2. Register Filament in the home at the same address, and give it this Pi's Filament sign-in:
