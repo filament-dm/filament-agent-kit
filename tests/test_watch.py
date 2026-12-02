@@ -16,6 +16,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "filament-watch/filament-watch"
@@ -33,12 +34,35 @@ with open(fake / "calls.jsonl", "a") as f:
 def value(flag):
     return args[args.index(flag) + 1] if flag in args else None
 
+if args[:1] == ["mcp"]:
+    # `claude mcp add/remove`, as `filament-watch login` runs them.
+    with open(fake / "mcp.jsonl", "a") as f:
+        f.write(json.dumps({"args": args, "cwd": os.getcwd()}) + "\n")
+    sys.exit(0)
 prompt = value("-p") or ""
-if prompt.startswith("/filament:filament-agent "):
+error = os.environ.get("FAKE_ERROR")
+if error and (prompt.startswith(("/filament:filament-agent ", "/filament-agent "))
+              or (value("--output-format") == "json" and "steering dispatcher" not in prompt)):
+    # Claude Code reports a failure such as a lost login on stdout, not stderr.
+    print(json.dumps({"type": "result", "is_error": True, "result": error}))
+    sys.exit(1)
+if prompt.startswith(("/filament:filament-agent ", "/filament-agent ")):
     # The kit's first run: names the agent, writes its agent file, says hello.
     name_file = Path(".filament-agent-name")
-    if os.environ.get("FAKE_FIRST_RUN") != "fail" and (name_file.exists() or os.environ.get("FAKE_FIRST_RUN_ALWAYS")):
-        slug = prompt.split(" ", 1)[1].strip()
+    slug = prompt.split(" ", 1)[1].strip()
+    home_file = Path(os.environ["FILAMENT_AGENTS_DIR"], slug, "filament-agent.md")
+    if os.environ.get("FAKE_FIRST_RUN") == "fail":
+        pass
+    elif os.environ.get("FAKE_FIRST_RUN") == "flat":
+        # A plugin from before agent homes writes ~/.filament/agents/<id>.md.
+        Path(os.environ["FILAMENT_AGENTS_DIR"], slug + ".md").write_text(
+            f"---\nserver: filament-tester\ndir: {os.getcwd()}\nbackchannel: '!bc:x'\n"
+            f"user_id: '@a:x'\n---\n# Cool Agent\n\n## Who I am\nAn older plugin's agent.\n")
+    elif home_file.exists():
+        # A home's agent file gets its user_id and the body under its title.
+        text = home_file.read_text().replace("---\n", "---\nuser_id: '@a:x'\n", 1)
+        home_file.write_text(text + "\n## Who I am\nA test agent.\n")
+    elif name_file.exists() or os.environ.get("FAKE_FIRST_RUN_ALWAYS"):
         Path(os.environ["FILAMENT_AGENTS_DIR"], slug + ".md").write_text(
             f"---\nserver: filament-{slug}\ndir: {os.getcwd()}\n---\n# {slug}\n")
         name_file.unlink(missing_ok=True)
@@ -69,9 +93,12 @@ import json, os, sys, time
 from pathlib import Path
 
 fake = Path(os.environ["FAKE_DIR"])
+marker = Path(os.environ["PI_CODING_AGENT_DIR"], "filament-watch.json")
 with open(fake / "pi.jsonl", "a") as f:
     f.write(json.dumps({"args": sys.argv[1:], "pid": os.getpid(), "cwd": os.getcwd(),
-                        "agent_dir": os.environ.get("PI_CODING_AGENT_DIR")}) + "\n")
+                        "agent_dir": os.environ.get("PI_CODING_AGENT_DIR"),
+                        "listener_id": os.environ.get("FILAMENT_WATCH_LISTENER_ID"),
+                        "marker": json.loads(marker.read_text()) if marker.exists() else None}) + "\n")
 if os.environ.get("FAKE_PI_EXIT"):
     sys.exit(1)
 if os.environ.get("FAKE_PI_REFUSED"):
@@ -81,6 +108,40 @@ if os.environ.get("FAKE_PI_REFUSED"):
 sys.stdin.read()
 (fake / "pi-eof").write_text("")
 '''
+
+
+FAKE_CODEX = r'''#!/usr/bin/env python3
+import json, os, sys
+# Codex reports a failed turn in its --json events on stdout.
+print(json.dumps({"type": "thread.started", "thread_id": "t1"}))
+print(json.dumps({"type": "turn.failed", "error": {"message": os.environ["FAKE_ERROR"]}}))
+sys.exit(1)
+'''
+
+
+FAKE_CODEX_MCP = r'''#!/usr/bin/env python3
+import json, os, sys
+with open(os.path.join(os.environ["FAKE_DIR"], "codex-mcp.jsonl"), "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\n")
+'''
+
+
+FAKE_LAUNCHCTL = r'''#!/usr/bin/env python3
+import os, plistlib, subprocess, sys
+RUNS = True
+with open(os.path.join(os.environ["FAKE_DIR"], "launchctl.log"), "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\n")
+if RUNS and sys.argv[1:2] == ["bootstrap"]:
+    with open(sys.argv[3], "rb") as f:
+        job = plistlib.load(f)
+    out = open(job["StandardOutPath"], "a")
+    subprocess.Popen(job["ProgramArguments"], cwd=job["WorkingDirectory"], stdin=subprocess.DEVNULL,
+                     stdout=out, stderr=out, start_new_session=True)
+'''
+
+
+def iso_in(seconds):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + seconds))
 
 
 def message_item(event_id, room="!room:x", thread=None, principal=True, backchannel=True):
@@ -106,6 +167,16 @@ class FakeFilament:
         self.wake_requests = 0
         self.calls = []
         self.status_for_poll = 200
+        # Answers for poll_work while another listener holds the lease.
+        self.elsewhere = []
+        # Wake URL hits answered as from a listener that lost its lease.
+        self.wake_elsewhere = 0
+        # The device grant: token polls answered pending before the approval
+        # (None: never approved), or an error that ends the sign-in.
+        self.pending_polls = 1
+        self.device_error = None
+        self.registered = []
+        self.token_polls = []
         handler = self._handler()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -148,13 +219,47 @@ class FakeFilament:
                 if self.headers.get("authorization") != "Wake tok":
                     return self._send(401, {})
                 fake.wake_requests += 1
+                if fake.wake_elsewhere:
+                    fake.wake_elsewhere -= 1
+                    return self._send(409, {"error": "LISTENING_ELSEWHERE", "listening_elsewhere": {
+                        "listener_id": "fw:other:x", "since": "2026-11-30T10:00:00Z",
+                        "expires_at": "2026-11-30T10:00:01Z"}})
                 # Held like a long poll that has nothing yet.
                 time.sleep(fake.wake_hold)
                 pending = fake.wakes.pop(0) if fake.wakes else 0
                 self._send(200, {"pending": pending})
 
+            def oauth(self, raw):
+                path = self.path.split("/oauth", 1)[1]
+                if path == "/register":
+                    body = json.loads(raw)
+                    fake.registered.append(body)
+                    return self._send(201, {"client_id": "cl_1", "client_name": body["client_name"]})
+                form = {k: v[0] for k, v in parse_qs(raw.decode()).items()}
+                if form.get("client_id") != "cl_1":
+                    return self._send(400, {"error": "invalid_client"})
+                if path == "/device_authorization":
+                    return self._send(200, {"device_code": "dev_secret", "user_code": "BCDF-GHJK",
+                                            "verification_uri": f"{fake.url}/device",
+                                            "verification_uri_complete": f"{fake.url}/device?user_code=BCDF-GHJK",
+                                            "expires_in": 3, "interval": 0})
+                if path == "/token":
+                    fake.token_polls.append(form)
+                    if form.get("device_code") != "dev_secret":
+                        return self._send(400, {"error": "invalid_grant"})
+                    if fake.device_error:
+                        return self._send(400, {"error": fake.device_error})
+                    if fake.pending_polls is None or len(fake.token_polls) <= fake.pending_polls:
+                        return self._send(400, {"error": "authorization_pending"})
+                    return self._send(200, {"access_token": "fmcp_testtoken", "token_type": "Bearer",
+                                            "agent_user_id": "@a:x", "principal_user_id": "@p:x"})
+                return self._send(404, {})
+
             def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers["content-length"])) or b"{}")
+                raw = self.rfile.read(int(self.headers["content-length"]))
+                if "/oauth/" in self.path:
+                    return self.oauth(raw)
+                body = json.loads(raw or b"{}")
                 if self.headers.get("authorization") != "Bearer fmcp_testtoken":
                     return self._send(401, {})
                 method = body.get("method")
@@ -168,7 +273,13 @@ class FakeFilament:
                 if params["name"] == "poll_work":
                     if fake.status_for_poll != 200:
                         return self._send(fake.status_for_poll, {})
-                    result = fake.next_batch(params["arguments"].get("cursor"))
+                    if params["arguments"].get("release_listener"):
+                        result = {"work": [], "released": True}
+                    elif fake.elsewhere:
+                        result = {"listening_elsewhere": fake.elsewhere.pop(0),
+                                  "hint": "Another listener is answering this agent's pushed work."}
+                    else:
+                        result = fake.next_batch(params["arguments"].get("cursor"))
                 else:
                     result = {"ok": True}
                 self._send(200, {"jsonrpc": "2.0", "id": body["id"], "result": {
@@ -199,7 +310,7 @@ class WatchTests(unittest.TestCase):
         self.agents = base / "agents"
         self.agents.mkdir()
         (self.agents / "tester.md").write_text(
-            f"---\nserver: filament-tester\ndir: {self.folder}\nautostart: off\n---\n# Tester\n"
+            f"---\nserver: filament-tester\ndir: {self.folder}\nautostart: off\n---\n# Tester\n\nA test agent.\n"
         )
         self.claude = base / "claude"
         self.claude.write_text(FAKE_CLAUDE)
@@ -214,6 +325,43 @@ class WatchTests(unittest.TestCase):
             "FILAMENT_WATCH_EXIT_IDLE": "1",
             "FAKE_DIR": str(self.fake_dir),
         }
+
+    def home(self):
+        (home,) = [p.parent for p in self.agents.glob("*/filament-agent.md")]
+        return home
+
+    def canonical(self):
+        return Path(self.env["HOME"]) / ".filament/bin/filament-watch"
+
+    def use_home(self, agent_id="abcd1234", body=True, picked=True):
+        """Moves the agent into a home, as setup now makes one. With picked
+        False the home is also the folder it works in."""
+        home = self.agents / agent_id
+        home.mkdir()
+        folder = self.folder if picked else home
+        (home / "filament-agent.md").write_text(
+            f"---\nid: {agent_id}\nserver: filament-tester\nengine: claude\ndir: {folder}\n---\n# Tester\n"
+            + ("\n## Who I am\nA test agent.\n" if body else ""))
+        (self.agents / "tester.md").unlink()
+        self.conf.rename(home / "filament-watch.conf")
+        self.conf = home / "filament-watch.conf"
+        self.state = home / ".filament-watch"
+        return home
+
+    def start_watch(self, env, *args):
+        proc = self.run_watch(env, "start", *args)
+        self.addCleanup(lambda: subprocess.run([BASH, str(self.canonical() if self.canonical().exists() else self.watch),
+                                                "stop", str(self.folder)],
+                                               env=env, capture_output=True, timeout=120))
+        return proc
+
+    def wait_for(self, check, seconds=15):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if check():
+                return True
+            time.sleep(0.2)
+        return False
 
     def token_env(self):
         return {**self.env, "FILAMENT_AGENT_TOKEN": "fmcp_testtoken",
@@ -230,6 +378,8 @@ class WatchTests(unittest.TestCase):
         calls = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
         def kind_of(call):
             args = call["args"]
+            if args[:1] == ["mcp"]:
+                return "mcp"
             if "stream-json" in args:
                 return "fetch"
             if "steering dispatcher" in args[args.index("-p") + 1]:
@@ -278,6 +428,7 @@ class WatchTests(unittest.TestCase):
         self.assertIn(f"cat '{self.agents / 'tester.md'}'", notes)
         self.assertIn("filament-watch.conf", notes)
         self.assertIn("### Which messages to answer", notes)
+        self.assertRegex(notes, r"`listener_id` `fw:[A-Za-z0-9._:@/-]+:tester`")
         self.assertNotIn("{{", notes)
 
     def test_without_an_agent_file_sessions_call_get_self(self):
@@ -300,7 +451,8 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(len(self.claude_calls("work")), 2)  # the first run, then the work
         self.assertIn("$e1", self.value(calls[1], "-p"))
         agent_file = (self.agents / "tester.md").read_text()
-        self.assertIn("autostart: off", agent_file)
+        # Sessions in the folder still hear from the hook that the watcher runs.
+        self.assertNotIn("autostart", agent_file)
         self.assertEqual((self.folder / "CLAUDE.md").read_text(), "# Mine\n")
         self.assertIn(f"cat '{self.agents / 'tester.md'}'", self.value(calls[1], "--append-system-prompt"))
         # No poll waited on the agent's work before its first session was done.
@@ -458,6 +610,36 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(self.value(calls[0], "-p"), "/filament:filament-agent tester", self.log)
         self.assertTrue((self.agents / "tester.md").exists())
 
+    def test_a_failed_first_session_says_why_from_claudes_json(self):
+        home = self.use_home(body=False)
+        env = {**self.token_env(), "FAKE_ERROR": "Not logged in · Please run /login"}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        self.start_watch(env)
+        log = home / ".filament-watch/log"
+        self.assertTrue(self.wait_for(lambda: log.exists() and "before setup finished" in log.read_text()),
+                        log.read_text() if log.exists() else "no log")
+        self.assertIn("the first session ended before setup finished: Not logged in · Please run /login",
+                      log.read_text())
+
+    def test_a_failed_first_codex_session_says_why_from_its_events(self):
+        home = self.use_home(body=False)
+        codex = self.fake_dir.parent / "codex"
+        codex.write_text(FAKE_CODEX)
+        codex.chmod(0o755)
+        (home / "filament-watch.conf").write_text("agent=abcd1234\nserver=filament-tester\nengine=codex\n")
+        env = {**self.token_env(), "FILAMENT_WATCH_CODEX": str(codex), "FAKE_ERROR": "stream disconnected"}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        self.start_watch(env)
+        log = home / ".filament-watch/log"
+        self.assertTrue(self.wait_for(lambda: log.exists() and "before setup finished" in log.read_text()),
+                        log.read_text() if log.exists() else "no log")
+        self.assertIn("the first session ended before setup finished: stream disconnected", log.read_text())
+
+    def test_a_failed_work_session_says_why(self):
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch({**self.token_env(), "FAKE_ERROR": "Credit balance is too low"})
+        self.assertRegex(self.log, r"session for \S+ failed \(exit 1\): Credit balance is too low")
+
     def test_another_thread_gets_its_own_session(self):
         self.server.batches = [{"result": {"work": [
             message_item("$e1"), message_item("$e2", thread="$root")], "cursor": "c1"}}]
@@ -524,22 +706,106 @@ class WatchTests(unittest.TestCase):
                          ["mcp__filament-tester__get_wake_url", "mcp__filament-tester__poll_work"],
                          self.log)
         self.assertEqual(self.value(fetches[0], "--tools"), "")
-        # A tool that takes nothing is asked for in words, never as `{}`.
-        self.assertIn("no arguments at all", self.value(fetches[0], "-p"))
-        self.assertNotIn("{}", self.value(fetches[0], "-p"))
+        # Both calls name this listener, which the server's lease keys on.
+        for fetch in fetches:
+            self.assertRegex(self.value(fetch, "-p").replace(" ", ""),
+                             r'"listener_id":"fw:[A-Za-z0-9._:@/-]+:tester"')
         self.assertIn('"wait_seconds":0', self.value(fetches[1], "-p").replace(" ", ""))
         work = self.claude_calls("work")
         self.assertEqual(len(work), 1)
         self.assertIn("$e1", self.value(work[0], "-p"))
         self.assertEqual((self.state / "cursor").read_text().strip(), "c1")
 
+    def login(self, *args, env=None):
+        return self.run_watch({**(env or self.env), "FILAMENT_WATCH_NO_BROWSER": "1"}, "login",
+                              "--server", f"{self.server.url}/mcp", *args)
+
+    def mcp_calls(self):
+        path = self.fake_dir / "mcp.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_login_signs_in_once_and_the_watcher_waits_with_no_model(self):
+        home = self.use_home()
+        proc = self.login(str(home))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(f"APPROVE {self.server.url}/device?user_code=BCDF-GHJK", proc.stdout)
+        self.assertIn("SIGNED_IN abcd1234", proc.stdout)
+        # Typed by its name, so the server reconnects or makes a Claude agent.
+        self.assertEqual(self.server.registered[0]["client_name"], "Claude Code (filament-watch)")
+        self.assertEqual(self.server.token_polls[-1]["grant_type"], "urn:ietf:params:oauth:grant-type:device_code")
+        token = self.state / "token"
+        self.assertEqual(token.read_text().strip(), "fmcp_testtoken")
+        self.assertEqual(token.stat().st_mode & 0o777, 0o600)
+        self.assertIn(f"server_url={self.server.url}/mcp\n", self.conf.read_text())
+        self.assertFalse((self.state / ".device_code").exists())
+        self.assertFalse((self.state / ".oauth").exists())
+        # Sessions in the agent's folder get the server with the token as a header.
+        add = [c for c in self.mcp_calls() if c["args"][1] == "add"]
+        self.assertEqual(len(add), 1)
+        self.assertEqual(add[0]["cwd"], str(self.folder))
+        self.assertEqual(add[0]["args"][1:], ["add", "--scope", "local", "--transport", "http", "filament-tester",
+                                             f"{self.server.url}/mcp", "--header",
+                                             "Authorization: Bearer fmcp_testtoken"])
+        # The watcher then needs no token in its environment and no fetch session.
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch(self.env, "run", str(home))
+        self.assertEqual(self.claude_calls("fetch"), [], self.log)
+        self.assertEqual(len(self.claude_calls("work")), 1, self.log)
+        self.assertIn("waiting by token", self.log)
+        self.assertIn("poll_work", [c["name"] for c in self.server.calls])
+
+    def test_login_for_codex_writes_its_server_with_the_token(self):
+        home = self.use_home()
+        self.conf.write_text(self.conf.read_text().replace("engine=claude", "engine=codex"))
+        codex = self.fake_dir / "codex"
+        codex.write_text(FAKE_CODEX_MCP)
+        codex.chmod(0o755)
+        proc = self.login(str(home), env={**self.env, "FILAMENT_WATCH_CODEX": str(codex)})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.server.registered[0]["client_name"], "Codex (filament-watch)")
+        calls = [json.loads(line) for line in (self.fake_dir / "codex-mcp.jsonl").read_text().splitlines()]
+        self.assertEqual(calls, [["mcp", "remove", "filament-tester"]])
+        config = (Path(self.env["HOME"]) / ".codex/config.toml").read_text()
+        self.assertIn(f'[mcp_servers.filament-tester]\nurl = "{self.server.url}/mcp"\n', config)
+        self.assertIn('[mcp_servers.filament-tester.http_headers]\nAuthorization = "Bearer fmcp_testtoken"\n', config)
+
+    def test_login_says_when_nobody_approves_in_time(self):
+        home = self.use_home()
+        self.server.pending_polls = None
+        proc = self.login(str(home))
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("LOGIN_FAILED nobody approved the link in time", proc.stdout)
+        self.assertFalse((self.state / "token").exists())
+        self.assertEqual(self.mcp_calls(), [])
+
+    def test_login_says_when_the_owner_declines(self):
+        home = self.use_home()
+        self.server.device_error = "access_denied"
+        proc = self.login(str(home))
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("LOGIN_FAILED the sign-in was declined", proc.stdout)
+        self.assertFalse((self.state / "token").exists())
+
+    def test_login_needs_a_home(self):
+        proc = self.login()
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("needs the agent's home", proc.stderr)
+
+    def test_the_desktop_apps_token_wins_over_a_saved_one(self):
+        home = self.use_home()
+        self.state.mkdir(exist_ok=True)
+        (self.state / "token").write_text("fmcp_stale\n")
+        self.conf.write_text(self.conf.read_text() + f"server_url={self.server.url}/elsewhere\n")
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch(self.token_env(), "run", str(home))
+        self.assertEqual(len(self.claude_calls("work")), 1, self.log)
+
     def fake_launchctl(self, runs=True):
         """A launchctl that records its calls and, like launchd, runs the
-        watcher on bootstrap, unless macOS would not let it (`runs` False)."""
+        plist's program on bootstrap, unless macOS would not let it (`runs`
+        False)."""
         path = self.fake_dir / "launchctl"
-        launch = (f'if [ "$1" = bootstrap ]; then nohup {BASH} "{self.watch}" run "{self.folder}" '
-                  f'>> "{self.state}/log" 2>&1 < /dev/null & fi\n') if runs else ""
-        path.write_text('#!/bin/sh\necho "$@" >> "$FAKE_DIR/launchctl.log"\n' + launch)
+        path.write_text(FAKE_LAUNCHCTL if runs else FAKE_LAUNCHCTL.replace("RUNS = True", "RUNS = False"))
         path.chmod(0o755)
         self.conf.write_text(self.conf.read_text() + "login_wait_s=3\n")
         env = {**self.env, "FILAMENT_WATCH_LAUNCHCTL": str(path)}
@@ -547,23 +813,25 @@ class WatchTests(unittest.TestCase):
         self.addCleanup(lambda: self.run_watch(env, "uninstall"))
         return env
 
-    def test_install_starts_it_at_login_from_its_folder(self):
+    def test_install_starts_it_at_login_from_its_home(self):
         env = self.fake_launchctl()
         proc = self.run_watch(env, "install")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        plist = Path(env["HOME"]) / "Library/LaunchAgents/dm.filament.watch.tester.plist"
+        home = self.home()
+        label = f"dm.filament.watch.{home.name}"
+        plist = Path(env["HOME"]) / f"Library/LaunchAgents/{label}.plist"
         text = plist.read_text()
         if shutil.which("plutil"):
             subprocess.run(["plutil", "-lint", str(plist)], check=True, capture_output=True)
-        for part in ("/bin/bash", str(self.watch), "<string>run</string>", str(self.folder),
+        for part in ("/bin/bash", str(self.canonical()), "<string>supervise</string>", str(home),
+                     f"<key>WorkingDirectory</key><string>{self.folder}</string>",
                      "RunAtLoad", env["PATH"]):
             self.assertIn(part, text)
         # No credential is ever written there.
         self.assertNotIn("TOKEN", text)
         calls = (self.fake_dir / "launchctl.log").read_text().splitlines()
         uid = os.getuid()
-        self.assertEqual(calls, [f"bootout gui/{uid}/dm.filament.watch.tester",
-                                 f"bootstrap gui/{uid} {plist}"])
+        self.assertEqual(calls, [f"bootout gui/{uid}/{label}", f"bootstrap gui/{uid} {plist}"])
         self.assertIn("starts at login", self.run_watch(env, "status").stdout)
 
     def test_uninstall_stops_starting_it_at_login(self):
@@ -571,21 +839,36 @@ class WatchTests(unittest.TestCase):
         self.run_watch(env, "install")
         proc = self.run_watch(env, "uninstall")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        plist = Path(env["HOME"]) / "Library/LaunchAgents/dm.filament.watch.tester.plist"
+        label = f"dm.filament.watch.{self.home().name}"
+        plist = Path(env["HOME"]) / f"Library/LaunchAgents/{label}.plist"
         self.assertFalse(plist.exists())
         calls = (self.fake_dir / "launchctl.log").read_text().splitlines()
-        self.assertEqual(calls[-1], f"bootout gui/{os.getuid()}/dm.filament.watch.tester")
+        self.assertEqual(calls[-1], f"bootout gui/{os.getuid()}/{label}")
         self.assertNotIn("starts at login", self.run_watch(env, "status").stdout)
+
+    def test_an_older_agents_login_item_moves_with_it(self):
+        env = self.fake_launchctl()
+        old = Path(env["HOME"]) / "Library/LaunchAgents/dm.filament.watch.tester.plist"
+        old.parent.mkdir(parents=True)
+        old.write_text(f"<plist><key>WorkingDirectory</key><string>{self.folder}</string></plist>\n")
+        proc = self.run_watch(env, "start")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(old.exists())
+        label = f"dm.filament.watch.{self.home().name}"
+        self.assertTrue((old.parent / f"{label}.plist").exists())
+        calls = (self.fake_dir / "launchctl.log").read_text().splitlines()
+        self.assertIn(f"bootout gui/{os.getuid()}/dm.filament.watch.tester", calls)
 
     def test_where_macos_will_not_run_it_at_login_it_runs_until_a_restart(self):
         env = self.fake_launchctl(runs=False)
         proc = self.run_watch(env, "install")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue(proc.stdout.startswith("NOT_AT_LOGIN"), proc.stdout)
-        plist = Path(env["HOME"]) / "Library/LaunchAgents/dm.filament.watch.tester.plist"
+        label = f"dm.filament.watch.{self.home().name}"
+        plist = Path(env["HOME"]) / f"Library/LaunchAgents/{label}.plist"
         self.assertFalse(plist.exists())
         calls = (self.fake_dir / "launchctl.log").read_text().splitlines()
-        self.assertEqual(calls[-1], f"bootout gui/{os.getuid()}/dm.filament.watch.tester")
+        self.assertEqual(calls[-1], f"bootout gui/{os.getuid()}/{label}")
         status = self.run_watch(env, "status").stdout
         self.assertIn("running", status)
         self.assertNotIn("starts at login", status)
@@ -608,8 +891,9 @@ class WatchTests(unittest.TestCase):
         self.assertLess(time.time() - began, 25)
 
     def test_another_folders_agent_of_the_same_name_keeps_its_login_item(self):
+        self.use_home("abcd1234")
         env = self.fake_launchctl()
-        plist = Path(env["HOME"]) / "Library/LaunchAgents/dm.filament.watch.tester.plist"
+        plist = Path(env["HOME"]) / "Library/LaunchAgents/dm.filament.watch.abcd1234.plist"
         plist.parent.mkdir(parents=True)
         theirs = "<plist><key>WorkingDirectory</key><string>/elsewhere</string></plist>\n"
         plist.write_text(theirs)
@@ -649,6 +933,571 @@ class WatchTests(unittest.TestCase):
                                                capture_output=True, timeout=30))
         self.assertIn("started", first.stdout, first.stderr)
         self.assertIn("already runs", start().stdout)
+
+    # --- Agent homes -----------------------------------------------------------
+
+    def test_run_finds_the_home_from_the_folder_it_works_in(self):
+        home = self.use_home()
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch(self.token_env(), "run", str(self.folder))
+        work = self.claude_calls("work")
+        self.assertEqual(len(work), 1, self.log)
+        notes = self.value(work[0], "--append-system-prompt")
+        self.assertIn(f"cat '{home / 'filament-agent.md'}'", notes)
+        self.assertIn(str(home / "filament-watch.conf"), notes)
+        # Settings and state live in the home; the folder gets none.
+        self.assertEqual((home / ".filament-watch/cursor").read_text().strip(), "c1")
+        self.assertFalse((self.folder / ".filament-watch").exists())
+        conf = (home / "filament-watch.conf").read_text()
+        self.assertIn("agent=abcd1234\n", conf)
+        self.assertIn(f"dir={self.folder}\n", conf)
+        self.assertIn("watching abcd1234 in " + str(self.folder), self.log)
+
+    def test_run_takes_a_home_that_is_its_own_folder(self):
+        home = self.use_home(picked=False)
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch(self.token_env(), "run", str(home))
+        self.assertEqual(len(self.claude_calls("work")), 1, self.log)
+        self.assertIn(f"watching abcd1234 in {home}", self.log)
+        self.assertEqual((home / ".filament-watch/cursor").read_text().strip(), "c1")
+
+    def test_the_desktop_apps_call_runs_an_older_folder_in_place(self):
+        # The desktop app runs its own copy, outside the folder, on the folder.
+        copy = self.fake_dir.parent / "userData/filament-watch/filament-watch"
+        copy.parent.mkdir(parents=True)
+        shutil.copy(SCRIPT, copy)
+        (self.agents / "tester.md").unlink()
+        (self.folder / ".filament-agent-name").write_text("Tester\n")
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        proc = subprocess.run([BASH, str(copy), "run", str(self.folder)], env=self.token_env(),
+                              cwd=self.folder, capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(self.claude_calls("work")), 2, proc.stderr)  # first run, then work
+        self.assertEqual((self.state / "cursor").read_text().strip(), "c1")
+        self.assertEqual(list(self.agents.glob("*/")), [])
+        self.assertFalse((Path(self.env["HOME"]) / ".filament").exists())
+        self.assertIn("WATCH_VERSION=", self.watch.read_text())
+
+    def test_a_new_home_has_its_first_session_then_its_work(self):
+        home = self.use_home(body=False)
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch(self.token_env())
+        calls = self.claude_calls()
+        self.assertEqual(self.value(calls[0], "-p"), "/filament:filament-agent abcd1234", self.log)
+        self.assertIn("$e1", self.value(calls[1], "-p"))
+        text = (home / "filament-agent.md").read_text()
+        self.assertIn("user_id:", text)
+        self.assertIn("## Who I am", text)
+
+    def test_an_older_plugins_flat_agent_file_moves_into_the_home(self):
+        home = self.use_home(body=False)
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch({**self.token_env(), "FAKE_FIRST_RUN": "flat"})
+        calls = self.claude_calls()
+        # One first session, not one again and again, then the work.
+        self.assertEqual(len([c for c in calls if self.value(c, "-p").startswith("/filament:")]), 1, self.log)
+        self.assertIn("$e1", self.value(calls[1], "-p"))
+        text = (home / "filament-agent.md").read_text()
+        self.assertIn("\nid: abcd1234\n", text)
+        self.assertIn("\nuser_id: '@a:x'\n", text)
+        self.assertIn("backchannel: '!bc:x'\n", text)
+        self.assertIn("\n# Cool Agent\n", text)
+        self.assertIn("## Who I am\nAn older plugin's agent.", text)
+        self.assertNotIn("# Tester", text)
+        self.assertFalse((self.agents / "abcd1234.md").exists())
+        self.assertEqual(len(list((self.agents / ".retired").glob("abcd1234-*.md"))), 1)
+        self.assertIn("moved the agent file an older plugin wrote", self.log)
+
+    def test_a_first_session_runs_the_skill_the_guide_installed(self):
+        self.use_home(body=False)
+        skill = Path(self.env["HOME"]) / ".claude/skills/filament-agent/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text("# skill\n")
+        self.run_watch(self.token_env())
+        self.assertEqual(self.value(self.claude_calls()[0], "-p"), "/filament-agent abcd1234", self.log)
+
+    def test_start_moves_an_older_agent_into_a_home(self):
+        self.state.mkdir()
+        (self.state / "cursor").write_text("c0\n")
+        env = {**self.token_env()}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        proc = self.start_watch(env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        home = self.home()
+        self.assertRegex(home.name, r"^[a-z0-9]{8}$")
+        text = (home / "filament-agent.md").read_text()
+        self.assertTrue(text.startswith(f"---\nid: {home.name}\nengine: claude\n"), text)
+        # The folder stays where it works, and the server keeps its name.
+        self.assertIn(f"dir: {self.folder}\n", text)
+        self.assertIn("server: filament-tester\n", text)
+        self.assertFalse((self.agents / "tester.md").exists())
+        self.assertFalse(self.conf.exists())
+        self.assertFalse(self.state.exists())
+        self.assertEqual((home / ".filament-watch/cursor").read_text(), "c0\n")
+        conf = (home / "filament-watch.conf").read_text()
+        for line in (f"agent={home.name}", "server=filament-tester", "engine=claude", f"dir={self.folder}"):
+            self.assertIn(line + "\n", conf)
+        # The folder's copy is now a shim that runs the canonical one.
+        shim = self.watch.read_text()
+        self.assertEqual(len(shim.splitlines()), 2, shim)
+        self.assertIn(".filament/bin/filament-watch", shim)
+        self.assertIn("WATCH_VERSION=", self.canonical().read_text())
+        status = json.loads(self.run_watch(env, "status", "--json").stdout)
+        self.assertEqual(status["home"], str(home))
+        self.assertTrue(status["running"])
+
+    def test_moving_into_a_home_is_safe_to_run_again(self):
+        self.state.mkdir()
+        (self.state / "cursor").write_text("c0\n")
+        env = {**self.token_env()}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        self.assertEqual(self.start_watch(env).returncode, 0, self.log)
+        self.run_watch(env, "stop")
+        self.assertEqual(self.start_watch(env).returncode, 0, self.log)
+        self.home()  # still exactly one
+        # A move stopped after the agent file moved finishes on the next run.
+        self.run_watch(env, "stop")
+        home = self.home()
+        (home / "filament-watch.conf").rename(self.conf)
+        (home / ".filament-watch").rename(self.state)
+        self.run_watch(self.token_env(), "run", str(self.folder))
+        self.assertTrue((home / "filament-watch.conf").exists(), self.log)
+        self.assertEqual((home / ".filament-watch/cursor").read_text(), "c0\n")
+        self.assertFalse(self.state.exists())
+        self.assertEqual(len(list(self.agents.glob("*/filament-agent.md"))), 1)
+
+    def test_start_does_nothing_when_one_runs(self):
+        self.use_home()
+        env = {**self.token_env()}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        first = self.start_watch(env)
+        self.assertIn("started", first.stdout, first.stderr)
+        status = json.loads(self.run_watch(env, "status", "--json").stdout)
+        again = self.run_watch(env, "start")
+        self.assertIn(f"already runs (pid {status['pid']})", again.stdout)
+        self.assertEqual(json.loads(self.run_watch(env, "status", "--json").stdout)["pid"], status["pid"])
+
+    def test_status_json(self):
+        home = self.use_home()
+        env = {**self.token_env()}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        stopped = json.loads(self.run_watch(env, "status", "--json").stdout)
+        self.assertFalse(stopped["running"])
+        self.assertIsNone(stopped["pid"])
+        self.start_watch(env)
+        status = json.loads(self.run_watch(env, "status", "--json").stdout)
+        self.assertEqual(set(status), {
+            "agent", "name", "home", "dir", "server", "engine", "running", "pid", "supervisor_pid",
+            "mode", "version", "listener_id", "refused", "listening_elsewhere", "starts_at_login",
+            "desktop_app", "log", "log_tail", "state", "transport", "started_at",
+            "supervisor_started_at", "script_version"})
+        self.assertEqual(stopped["state"], "stopped")
+        self.assertIsNone(stopped["transport"])
+        self.assertIsNone(stopped["started_at"])
+        self.assertEqual(status["state"], "running")
+        self.assertEqual(status["transport"], "token")
+        self.assertRegex(status["started_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertRegex(status["supervisor_started_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(status["script_version"], status["version"])
+        self.assertRegex(status["listener_id"], r"^fw:.+:abcd1234$")
+        self.assertEqual(status["agent"], "abcd1234")
+        self.assertEqual(status["name"], "Tester")
+        self.assertEqual(status["home"], str(home))
+        self.assertEqual(status["dir"], str(self.folder))
+        self.assertEqual(status["mode"], "token")
+        self.assertTrue(status["running"])
+        self.assertIsInstance(status["pid"], int)
+        self.assertIsInstance(status["supervisor_pid"], int)
+        self.assertIsNone(status["refused"])
+        self.assertEqual(status["log"], str(home / ".filament-watch/log"))
+        self.assertTrue(any("watching abcd1234" in line for line in status["log_tail"]), status)
+
+    def test_listener_id_names_this_computer_and_the_agent(self):
+        self.use_home()
+        self.run_watch(self.token_env())
+        self.run_watch(self.token_env())
+        ids = {c["arguments"].get("listener_id") for c in self.server.calls if c["name"] == "poll_work"}
+        (listener,) = ids  # the same across restarts
+        self.assertRegex(listener, r"^fw:[A-Za-z0-9._:@/-]+:abcd1234$")
+        self.assertLessEqual(len(listener), 200)
+
+    def test_listening_elsewhere_waits_then_tries_again(self):
+        self.server.elsewhere = [{"listener_id": "fw:laptop:tester", "since": iso_in(-60),
+                                  "expires_at": iso_in(2)}]
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        env = {**self.token_env(), "FILAMENT_WATCH_ELSEWHERE_MIN_S": "1"}
+        began = time.time()
+        proc = self.run_watch(env)
+        self.assertEqual(proc.returncode, 0, self.log)
+        self.assertIn("listening elsewhere: fw:laptop:tester holds this agent's work", self.log)
+        self.assertGreaterEqual(time.time() - began, 1)
+        self.assertEqual(len(self.claude_calls("work")), 1, self.log)
+        self.assertFalse((self.state / "elsewhere").exists())
+
+    def test_a_standby_looks_again_without_sleeping_out_a_long_lease(self):
+        self.server.elsewhere = [{"listener_id": "fw:laptop:tester", "since": iso_in(-60),
+                                  "expires_at": iso_in(110)}]
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        began = time.time()
+        proc = self.run_watch(self.token_env())
+        self.assertEqual(proc.returncode, 0, self.log)
+        self.assertRegex(self.log, r"trying again in (29|30)s")
+        self.assertLess(time.time() - began, 100)
+
+    def test_a_wake_url_another_listener_took_over_waits_then_tries_again(self):
+        fetch = self.fake_dir / "fetch"
+        (fetch / "get_wake_url").mkdir(parents=True)
+        for n in (1, 2):
+            (fetch / f"get_wake_url/{n}.json").write_text(json.dumps(
+                {"wake_url": f"{self.server.url}/wake", "wake_token": "tok"}))
+        (fetch / "poll_work").mkdir()
+        (fetch / "poll_work/1.json").write_text(json.dumps({"work": [message_item("$e1")], "cursor": "c1"}))
+        self.server.wake_elsewhere = 1
+        self.server.wakes = [1]
+        proc = self.run_watch({**self.env, "FILAMENT_WATCH_ELSEWHERE_MIN_S": "1"})
+        self.assertEqual(proc.returncode, 0, self.log)
+        self.assertIn("listening elsewhere: fw:other:x", self.log)
+        fetches = [self.value(f, "--allowedTools") for f in self.claude_calls("fetch")]
+        self.assertEqual(fetches.count("mcp__filament-tester__get_wake_url"), 2, self.log)
+        self.assertEqual(len(self.claude_calls("work")), 1)
+
+    def test_get_wake_url_answering_listening_elsewhere_gives_no_url(self):
+        fetch = self.fake_dir / "fetch"
+        (fetch / "get_wake_url").mkdir(parents=True)
+        (fetch / "get_wake_url/1.json").write_text(json.dumps(
+            {"listening_elsewhere": {"listener_id": "fw:laptop:tester", "since": iso_in(-5),
+                                     "expires_at": iso_in(1)}, "hint": "don't poll"}))
+        (fetch / "get_wake_url/2.json").write_text(json.dumps(
+            {"wake_url": f"{self.server.url}/wake", "wake_token": "tok"}))
+        proc = self.run_watch({**self.env, "FILAMENT_WATCH_ELSEWHERE_MIN_S": "1"})
+        self.assertEqual(proc.returncode, 0, self.log)
+        self.assertIn("listening elsewhere: fw:laptop:tester", self.log)
+        self.assertNotIn("gave no URL; this server may be too old", self.log.split("listening elsewhere")[0])
+
+    def test_stop_gives_up_the_lease(self):
+        self.use_home()
+        env = {**self.token_env()}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        self.start_watch(env)
+        self.assertTrue(self.wait_for(lambda: any(c["name"] == "poll_work" for c in self.server.calls)))
+        proc = self.run_watch(env, "stop")
+        self.assertIn("stopped", proc.stdout, proc.stderr)
+        releases = [c["arguments"] for c in self.server.calls
+                    if c["name"] == "poll_work" and c["arguments"].get("release_listener")]
+        self.assertEqual(len(releases), 1, self.server.calls)
+        self.assertRegex(releases[0]["listener_id"], r"^fw:.+:abcd1234$")
+        self.assertFalse(json.loads(self.run_watch(env, "status", "--json").stdout)["running"])
+
+    def test_the_supervisor_starts_a_stopped_watcher_again(self):
+        self.use_home()
+        env = {**self.token_env(), "FILAMENT_WATCH_BACKOFF_S": "1"}
+        self.start_watch(env)
+        log = self.state / "log"
+        self.assertTrue(self.wait_for(lambda: log.read_text().count("watching abcd1234") >= 3, 20),
+                        log.read_text())
+        text = log.read_text()
+        self.assertIn("starting it again in 1s", text)
+        self.assertIn("starting it again in 2s", text)
+
+    def test_a_refused_agent_stays_stopped_and_says_so(self):
+        home = self.use_home()
+        env = {**self.token_env(), "FILAMENT_AGENT_TOKEN": "fmcp_revoked", "FILAMENT_WATCH_BACKOFF_S": "1"}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        self.start_watch(env)
+        agent_file = home / "filament-agent.md"
+        self.assertTrue(self.wait_for(lambda: "refused:" in agent_file.read_text()), (self.state / "log").read_text())
+        self.assertTrue(self.wait_for(lambda: not json.loads(
+            self.run_watch(env, "status", "--json").stdout)["supervisor_pid"]))
+        status = json.loads(self.run_watch(env, "status", "--json").stdout)
+        self.assertRegex(status["refused"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(status["state"], "refused")
+        self.assertFalse(status["running"])
+        # The next start tries again.
+        self.run_watch({**env, "FILAMENT_AGENT_TOKEN": "fmcp_testtoken"}, "start")
+        self.assertNotIn("refused:", agent_file.read_text())
+
+    # --- What the desktop app relies on (start, stop, status --json) ------------
+
+    def desktop_env(self):
+        env = {**self.token_env()}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        return env
+
+    def test_start_and_stop_json_say_what_happened(self):
+        home = self.use_home()
+        env = self.desktop_env()
+        began = time.time()
+        proc = self.run_watch(env, "start", "--json", str(home))
+        self.addCleanup(lambda: self.run_watch(env, "stop", str(home)))
+        self.assertLess(time.time() - began, 10)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        started = json.loads(proc.stdout)
+        self.assertEqual(started["result"], "started")
+        self.assertEqual(started["agent"], "abcd1234")
+        self.assertEqual(started["home"], str(home))
+        self.assertIsInstance(started["pid"], int)
+        self.assertIsInstance(started["supervisor_pid"], int)
+        self.assertEqual(started["log"], str(home / ".filament-watch/log"))
+        again = self.run_watch(env, "start", "--json", str(home))
+        self.assertEqual(again.returncode, 0)
+        self.assertEqual(json.loads(again.stdout)["result"], "already_running")
+        self.assertEqual(json.loads(again.stdout)["pid"], started["pid"])
+        stopped = self.run_watch(env, "stop", "--json", str(home))
+        self.assertEqual(json.loads(stopped.stdout)["result"], "stopped", stopped.stderr)
+        self.assertIsNone(json.loads(stopped.stdout)["pid"])
+        self.assertEqual(json.loads(self.run_watch(env, "stop", "--json", str(home)).stdout)["result"], "not_running")
+
+    def test_start_detaches_from_its_caller(self):
+        home = self.use_home()
+        env = self.desktop_env()
+        proc = self.run_watch(env, "start", "--json", str(home))
+        self.addCleanup(lambda: self.run_watch(env, "stop", str(home)))
+        supervisor = json.loads(proc.stdout)["supervisor_pid"]
+        # A session and process group of its own, and no longer anyone's child.
+        self.assertNotEqual(os.getsid(supervisor), os.getsid(0))
+        self.assertEqual(os.getpgid(supervisor), supervisor)
+        ppid = subprocess.run(["ps", "-o", "ppid=", "-p", str(supervisor)], capture_output=True, text=True).stdout.strip()
+        self.assertNotIn(ppid, ("", str(os.getpid())))
+
+    def test_two_starts_at_once_run_one_supervisor(self):
+        home = self.use_home()
+        env = self.desktop_env()
+        procs = [subprocess.Popen([BASH, str(self.watch), "start", "--json", str(home)], env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+        self.addCleanup(lambda: self.run_watch(env, "stop", str(home)))
+        outs = [p.communicate(timeout=120) for p in procs]
+        results = sorted(json.loads(out)["result"] for out, _ in outs)
+        log = (home / ".filament-watch/log").read_text() if (home / ".filament-watch/log").exists() else ""
+        self.assertEqual(results, ["already_running", "started"], f"{outs}\n--- log\n{log[-3000:]}")
+        time.sleep(2)
+        supervisors = subprocess.run(["pgrep", "-f", f"supervise {home}"], capture_output=True, text=True).stdout.split()
+        self.assertEqual(len(supervisors), 1, supervisors)
+
+    def test_start_says_a_refused_agent_is_refused(self):
+        home = self.use_home()
+        env = {**self.desktop_env(), "FILAMENT_AGENT_TOKEN": "fmcp_revoked"}
+        proc = self.run_watch(env, "start", "--json", str(home))
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        result = json.loads(proc.stdout)
+        self.assertEqual(result["result"], "refused")
+        self.assertRegex(result["refused"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        text = self.run_watch(env, "start", str(home))
+        self.assertEqual(text.returncode, 3)
+        self.assertIn("REFUSED", text.stderr)
+
+    def test_start_says_which_commands_are_missing(self):
+        home = self.use_home()
+        env = {**self.desktop_env(), "FILAMENT_WATCH_CLAUDE": str(self.fake_dir / "no-claude")}
+        (home / "filament-watch.conf").write_text("agent=abcd1234\nserver=filament-tester\nengine=codex\n")
+        env["FILAMENT_WATCH_CODEX"] = ""
+        env["PATH"] = "/usr/bin:/bin"
+        proc = self.run_watch(env, "start", "--json", str(home))
+        if shutil.which("codex", path=env["PATH"]):
+            self.skipTest("codex is in /usr/bin")
+        self.assertEqual(proc.returncode, 4, proc.stderr)
+        result = json.loads(proc.stdout)
+        self.assertEqual(result["result"], "missing_tools")
+        self.assertIn("codex", result["missing"])
+        text = self.run_watch(env, "start", str(home))
+        self.assertEqual(text.returncode, 4)
+        self.assertIn("MISSING_TOOLS:", text.stderr)
+        self.assertFalse((home / ".filament-watch/supervisor").exists())
+
+    def test_stop_stops_the_agents_sessions(self):
+        home = self.use_home()
+        env = {**self.desktop_env(), "FAKE_WORK_SECONDS": "60"}
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch(env, "start", str(home))
+        runs = home / ".filament-watch/runs"
+        self.assertTrue(self.wait_for(lambda: list(runs.glob("*.pid"))), (home / ".filament-watch/log").read_text())
+        (pidfile,) = list(runs.glob("*.pid"))
+        self.assertTrue(self.wait_for(lambda: pidfile.read_text().strip()))
+        session = int(pidfile.read_text())
+        self.assertIn("stopped", self.run_watch(env, "stop", str(home)).stdout)
+
+        def gone():
+            try:
+                os.kill(session, 0)
+                return False
+            except ProcessLookupError:
+                return True
+        self.assertTrue(self.wait_for(gone))
+
+    def test_the_desktop_starts_an_agent_it_lists_from_its_own_copy(self):
+        home = self.use_home()
+        listing = Path(self.env["HOME"]) / "Library/Application Support/electron-app"
+        listing.mkdir(parents=True)
+        (listing / "local-agent-sessions.json").write_text(json.dumps([{"dir": str(self.folder), "runtime": "claude"}]))
+        copy = listing / "filament-watch/filament-watch"
+        copy.parent.mkdir()
+        shutil.copy(SCRIPT, copy)
+        env = {**self.desktop_env(), "FILAMENT_WATCH_DESKTOP": "1"}
+        env.pop("FILAMENT_AGENT_TOKEN")
+        env.pop("FILAMENT_SERVER_URL")
+        run = lambda *args: subprocess.run([BASH, str(copy), *args], env=env, cwd="/", capture_output=True,
+                                           text=True, timeout=60)
+        proc = run("start", "--json", str(home))
+        self.addCleanup(lambda: run("stop", str(home)))
+        self.assertEqual(json.loads(proc.stdout)["result"], "started", proc.stderr)
+        # The supervisor runs the canonical copy the desktop's copy installed.
+        self.assertTrue(self.canonical().exists())
+        supervisor = json.loads(proc.stdout)["supervisor_pid"]
+        command = subprocess.run(["ps", "-o", "command=", "-p", str(supervisor)], capture_output=True, text=True).stdout
+        self.assertIn(str(self.canonical()), command)
+        status = json.loads(run("status", "--json", str(home)).stdout)
+        self.assertEqual(status["state"], "running")
+        self.assertEqual(status["transport"], "wake")
+        self.assertIn("stopped", run("stop", str(home)).stdout)
+
+    def list_in_desktop_app(self):
+        listing = Path(self.env["HOME"]) / "Library/Application Support/electron-app"
+        listing.mkdir(parents=True, exist_ok=True)
+        (listing / "local-agent-sessions.json").write_text(json.dumps([{"dir": str(self.folder), "runtime": "claude"}]))
+
+    def run_mode(self):
+        info = self.state / "run-info"
+        return info.read_text() if info.exists() else ""
+
+    def test_the_desktop_apps_token_is_kept_for_a_terminal_start(self):
+        self.use_home()
+        self.list_in_desktop_app()
+        env = self.desktop_env()
+        self.start_watch(env)
+        token = self.state / "token"
+        self.assertTrue(self.wait_for(token.exists), self.log)
+        self.assertEqual(token.read_text().strip(), "fmcp_testtoken")
+        self.assertEqual(token.stat().st_mode & 0o777, 0o600)
+        self.assertIn(f"server_url={self.server.url}/mcp\n", self.conf.read_text())
+        self.run_watch(env, "stop")
+        # A terminal session's start: no token in its environment, and the app
+        # still lists the agent. It starts, and waits by the kept token.
+        terminal = {k: v for k, v in env.items() if k not in ("FILAMENT_AGENT_TOKEN", "FILAMENT_SERVER_URL")}
+        proc = self.start_watch(terminal)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("desktop app runs", proc.stdout)
+        self.assertTrue(self.wait_for(lambda: "mode=token" in self.run_mode()), self.run_mode())
+
+    def test_a_watcher_waiting_through_its_engine_takes_the_apps_token(self):
+        self.use_home()
+        env = self.desktop_env()
+        terminal = {k: v for k, v in env.items() if k not in ("FILAMENT_AGENT_TOKEN", "FILAMENT_SERVER_URL")}
+        self.start_watch(terminal)
+        self.assertTrue(self.wait_for(lambda: "mode=wake" in self.run_mode()), self.run_mode())
+        before = self.run_mode()
+        proc = self.run_watch(env, "start", "--json")
+        self.assertEqual(json.loads(proc.stdout)["result"], "started", proc.stdout + proc.stderr)
+        self.assertTrue(self.wait_for(lambda: "mode=token" in self.run_mode()), self.run_mode())
+        self.assertNotEqual(self.run_mode(), before)
+        # Started again with the same token, it does nothing.
+        again = self.run_watch(env, "start", "--json")
+        self.assertEqual(json.loads(again.stdout)["result"], "already_running", again.stdout + again.stderr)
+
+    def test_start_leaves_an_agent_the_desktop_app_runs_to_it(self):
+        listing = Path(self.env["HOME"]) / "Library/Application Support/electron-app"
+        listing.mkdir(parents=True)
+        (listing / "local-agent-sessions.json").write_text(json.dumps(
+            [{"dir": str(self.folder), "runtime": "claude"}]))
+        proc = self.run_watch(self.env, "start")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("desktop app runs", proc.stdout)
+        self.assertTrue((self.agents / "tester.md").exists())
+        self.assertFalse((self.state / "lock").exists())
+
+
+    def test_migrate_moves_an_older_agent_that_isnt_running(self):
+        self.state.mkdir()
+        (self.state / "cursor").write_text("c0\n")
+        proc = self.run_watch(self.env, "migrate", "--json", str(self.folder))
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["result"], "moved", proc.stdout + proc.stderr)
+        home = self.home()
+        self.assertEqual(out["home"], str(home))
+        self.assertEqual(out["agent"], home.name)
+        self.assertFalse((self.agents / "tester.md").exists())
+        self.assertFalse(self.conf.exists())
+        self.assertEqual((home / ".filament-watch/cursor").read_text(), "c0\n")
+        # Moved, not started.
+        self.assertIsNone(out["pid"])
+        self.assertFalse((home / ".filament-watch/lock").exists())
+        self.assertFalse((home / ".filament-watch/starting").exists())
+        again = json.loads(self.run_watch(self.env, "migrate", "--json", str(self.folder)).stdout)
+        self.assertEqual(again["result"], "home")
+        self.assertEqual(again["home"], str(home))
+
+    def test_migrate_with_no_path_moves_every_older_agent_but_the_desktop_apps(self):
+        other = self.folder.parent / "Other"
+        other.mkdir()
+        (other / "filament-watch.conf").write_text("agent=other\nserver=filament-other\nengine=claude\n")
+        (self.agents / "other.md").write_text(f"---\nserver: filament-other\ndir: {other}\n---\n# Other\n")
+        listing = Path(self.env["HOME"]) / "Library/Application Support/electron-app"
+        listing.mkdir(parents=True)
+        (listing / "local-agent-sessions.json").write_text(json.dumps([{"dir": str(other), "runtime": "claude"}]))
+        # The desktop app's own copy, outside every folder, says --all.
+        proc = subprocess.run([BASH, str(SCRIPT), "migrate", "--all", "--json"], env=self.env,
+                              cwd=self.folder, capture_output=True, text=True, timeout=60)
+        results = {r["dir"]: r for r in map(json.loads, proc.stdout.splitlines())}
+        self.assertEqual(results[str(self.folder)]["result"], "moved", proc.stdout + proc.stderr)
+        self.assertEqual(results[str(other)]["result"], "desktop_app")
+        self.assertEqual(self.home().name, results[str(self.folder)]["agent"])
+        self.assertTrue((self.agents / "other.md").exists())
+        # The desktop app moves its own, giving its token or saying it is the app.
+        app = subprocess.run([BASH, str(self.canonical()), "migrate", "--json", str(other)],
+                             env={**self.env, "FILAMENT_WATCH_DESKTOP": "1"},
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(json.loads(app.stdout)["result"], "moved", app.stdout + app.stderr)
+        self.assertFalse((self.agents / "other.md").exists())
+
+    def run_in_folder(self, env):
+        """An older agent's watcher, running in its folder as an older
+        `start` left it."""
+        proc = subprocess.Popen([BASH, str(self.watch), "run", str(self.folder)], env=env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: proc.returncode is None and proc.kill())
+        # Reaped as soon as it ends, as a shell would: a zombie still looks alive.
+        threading.Thread(target=proc.wait, daemon=True).start()
+        self.assertTrue(self.wait_for(lambda: "mode=" in self.run_mode()), self.run_mode())
+        return proc
+
+    def running_in_folder(self, env):
+        return json.loads(self.run_watch(env, "status", "--json", str(self.folder)).stdout)["running"]
+
+    def test_migrate_stops_a_running_older_agent_moves_it_and_starts_it_again(self):
+        env = self.desktop_env()
+        proc = self.run_in_folder(env)
+        self.addCleanup(lambda: self.run_watch(env, "stop", str(self.folder)))
+        out = self.run_watch(env, "migrate", "--json", str(self.folder))
+        result = json.loads(out.stdout)
+        self.assertEqual(result["result"], "moved", out.stdout + out.stderr)
+        self.assertTrue(self.wait_for(lambda: proc.returncode is not None))
+        home = self.home()
+        self.state = home / ".filament-watch"
+        self.assertTrue(self.wait_for(lambda: "mode=token" in self.run_mode()), self.run_mode())
+        status = json.loads(self.run_watch(env, "status", "--json", str(self.folder)).stdout)
+        self.assertEqual(status["home"], str(home))
+        self.assertTrue(status["running"])
+        # It took its token along for a later start from a terminal.
+        self.assertEqual((self.state / "token").read_text().strip(), "fmcp_testtoken")
+
+    def test_migrate_leaves_a_running_agent_it_cannot_start_again_as_it_ran(self):
+        env = self.desktop_env()
+        proc = self.run_in_folder(env)
+        terminal = {k: v for k, v in env.items() if k not in ("FILAMENT_AGENT_TOKEN", "FILAMENT_SERVER_URL")}
+        out = json.loads(self.run_watch(terminal, "migrate", "--json", str(self.folder)).stdout)
+        self.assertEqual(out["result"], "running")
+        self.assertTrue(self.running_in_folder(terminal))
+        self.assertTrue((self.agents / "tester.md").exists())
+        self.assertEqual(list(self.agents.glob("*/filament-agent.md")), [])
+
+    def test_migrate_leaves_a_busy_agent_for_its_next_start(self):
+        env = self.desktop_env()
+        proc = self.run_in_folder(env)
+        # A session still running: its wrapper's pid is alive, with no result.
+        (self.state / "runs/abc.spid").write_text(f"{os.getpid()}\n")
+        (self.state / "runs/abc.started").write_text(f"{int(time.time())}\n")
+        out = json.loads(self.run_watch(env, "migrate", "--json", str(self.folder)).stdout)
+        self.assertEqual(out["result"], "busy")
+        self.assertTrue(self.running_in_folder(env))
+        self.assertTrue((self.agents / "tester.md").exists())
 
 
 @unittest.skipUnless(shutil.which("jq"), "needs jq")
@@ -709,6 +1558,91 @@ class PiTests(unittest.TestCase):
         self.assertFalse((self.fake_dir / "pi-eof").exists())
         self.assertEqual(len(self.started()), 1)
 
+    def test_its_pi_knows_it_is_the_watchers_and_others_can_see_it(self):
+        self.watch_cmd("start")
+        self.addCleanup(lambda: self.watch_cmd("stop"))
+        self.assertTrue(self.wait_for(lambda: self.started()))
+        run = self.started()[0]
+        self.assertRegex(run["listener_id"], r"^fw:[A-Za-z0-9._:@/-]+:my-pi-agent$")
+        marker = self.folder / ".pi-agent/filament-watch.json"
+        self.assertEqual(run["marker"]["listener_id"], run["listener_id"])
+        self.assertEqual(json.loads(marker.read_text())["pid"], run["marker"]["pid"])
+        self.watch_cmd("stop")
+        self.assertTrue(self.wait_for(lambda: not marker.exists()))
+
+    def test_a_manual_pi_agent_runs_from_its_home(self):
+        # What the Pi guide sets up: a home that is its own folder, with Pi's
+        # agent directory in it.
+        home = Path(self.env["FILAMENT_AGENTS_DIR"]) / "p1q2r3s4"
+        (home / ".pi-agent").mkdir(parents=True)
+        (home / "filament-agent.md").write_text(
+            f"---\nid: p1q2r3s4\nserver: filament\nengine: pi\ndir: {home}\n---\n# Pi agent\n")
+        (home / "filament-watch.conf").write_text(f"engine=pi\nagent=p1q2r3s4\nserver=filament\ndir={home}\n")
+        canonical = Path(self.env["HOME"]) / ".filament/bin/filament-watch"
+        fetched = self.fake_dir.parent / "filament-watch-p1q2r3s4"
+        shutil.copy(SCRIPT, fetched)
+        run = lambda *args: subprocess.run([BASH, str(canonical if canonical.exists() else fetched), *args],
+                                           env=self.env, capture_output=True, text=True, timeout=30)
+        proc = run("start", str(home))
+        self.addCleanup(lambda: run("stop", str(home)))
+        self.assertIn("filament-watch for p1q2r3s4 started", proc.stdout, proc.stderr)
+        self.assertTrue(canonical.exists())
+        self.assertTrue(self.wait_for(lambda: self.started()))
+        started = self.started()[0]
+        self.assertEqual(started["agent_dir"], str(home / ".pi-agent"))
+        self.assertEqual(started["cwd"], str(home))
+        self.assertRegex(started["listener_id"], r":p1q2r3s4$")
+        self.assertIn("already runs", run("start", str(home)).stdout)
+        self.assertFalse((home / ".pi-agent/.filament-watch").exists())
+        self.assertTrue((home / ".filament-watch/lock").exists())
+
+    def test_a_pi_agents_folder_gets_a_project_pi_that_makes_pi_there_the_agent(self):
+        home = Path(self.env["FILAMENT_AGENTS_DIR"]) / "p1q2r3s4"
+        (home / ".pi-agent").mkdir(parents=True)
+        (home / "filament-agent.md").write_text(
+            f"---\nid: p1q2r3s4\nserver: filament\nengine: pi\ndir: {home}\n---\n# Pi agent\n")
+        (home / "filament-watch.conf").write_text(f"engine=pi\nagent=p1q2r3s4\nserver=filament\ndir={home}\n")
+        # The desktop app's form: the token as the server's header, and the package installed.
+        (home / ".pi-agent/mcp.json").write_text(json.dumps({"mcpServers": {"filament": {
+            "url": "https://staging.example/mcp/agents", "headers": {"Authorization": "Bearer fmcp_pi"}}}}))
+        (home / ".pi-agent/settings.json").write_text(json.dumps({"packages": ["git:github.com/filament-dm/filament-pi"]}))
+        proj = home / ".pi"
+        proj.mkdir()
+        (proj / "settings.json").write_text(json.dumps({"packages": ["npm:other"], "theme": "dark"}))
+        run = lambda *args: subprocess.run([BASH, str(SCRIPT), *args], env=self.env, capture_output=True, text=True, timeout=30)
+        run("start", str(home))
+        self.addCleanup(lambda: run("stop", str(home)))
+        self.assertTrue(self.wait_for(lambda: self.started()))
+        mcp = json.loads((proj / "mcp.json").read_text())
+        self.assertEqual(mcp["mcpServers"]["filament"]["url"], "https://staging.example/mcp/agents")
+        self.assertEqual(mcp["mcpServers"]["filament"]["headers"], {"Authorization": "Bearer fmcp_pi"})
+        self.assertEqual((proj / "mcp.json").stat().st_mode & 0o777, 0o600)
+        self.assertEqual((proj / ".gitignore").read_text(), "mcp.json\n")
+        settings = json.loads((proj / "settings.json").read_text())
+        self.assertEqual(settings["theme"], "dark")
+        self.assertEqual(sorted(settings["packages"]), ["git:github.com/filament-dm/filament-pi", "npm:other"])
+        self.assertIn(str(home / "filament-agent.md"), (proj / "APPEND_SYSTEM.md").read_text())
+        self.assertIn("Never call `poll_work`", (proj / "APPEND_SYSTEM.md").read_text())
+
+    def test_a_pi_signed_in_by_oauth_gives_its_folder_that_token(self):
+        home = Path(self.env["FILAMENT_AGENTS_DIR"]) / "p1q2r3s4"
+        (home / ".pi-agent").mkdir(parents=True)
+        (home / "filament-agent.md").write_text(
+            f"---\nid: p1q2r3s4\nserver: filament\nengine: pi\ndir: {home}\n---\n# Pi agent\n")
+        (home / "filament-watch.conf").write_text(f"engine=pi\nagent=p1q2r3s4\nserver=filament\ndir={home}\n")
+        url = "https://api.filament.dm/mcp/agents"
+        (home / ".pi-agent/mcp.json").write_text(json.dumps({"mcpServers": {"filament": {"url": url}}}))
+        (home / ".pi-agent/mcp-auth.json").write_text(json.dumps({f"mcp__filament|{url}": {"tokens": {"access_token": "fmcp_oauth"}}}))
+        (home / ".pi/APPEND_SYSTEM.md").parent.mkdir()
+        (home / ".pi/APPEND_SYSTEM.md").write_text("mine\n")
+        run = lambda *args: subprocess.run([BASH, str(SCRIPT), *args], env=self.env, capture_output=True, text=True, timeout=30)
+        run("start", str(home))
+        self.addCleanup(lambda: run("stop", str(home)))
+        self.assertTrue(self.wait_for(lambda: self.started()))
+        mcp = json.loads((home / ".pi/mcp.json").read_text())
+        self.assertEqual(mcp["mcpServers"]["filament"]["headers"], {"Authorization": "Bearer fmcp_oauth"})
+        self.assertEqual((home / ".pi/APPEND_SYSTEM.md").read_text(), "mine\n")
+
     def test_stop_stops_pi(self):
         self.watch_cmd("start")
         self.assertTrue(self.wait_for(lambda: self.started()))
@@ -744,6 +1678,60 @@ class PiTests(unittest.TestCase):
         self.addCleanup(lambda: self.watch_cmd("stop"))
         self.assertTrue(self.wait_for(lambda: len(self.started()) >= 2), self.watch_cmd("status").stdout)
         self.assertEqual(self.started()[1]["args"], ["--mode", "rpc", "--continue"])
+
+
+    def desktop_pi(self):
+        """The desktop app's Pi agent from before homes: setup's name file
+        and the app's settings in its folder, and no agent file."""
+        (self.folder / ".filament-agent-name").write_text("My Pi Agent\n")
+        (self.folder / "filament-watch.conf").write_text("engine=pi\nagent=my-pi-agent\n")
+
+    def pi_home(self):
+        (home,) = [p.parent for p in Path(self.env["FILAMENT_AGENTS_DIR"]).glob("*/filament-agent.md")]
+        return home
+
+    def test_the_desktop_apps_older_pi_agent_moves_into_a_home_on_start(self):
+        self.desktop_pi()
+        state = self.folder / ".filament-watch"
+        state.mkdir()
+        (state / "keep").write_text("x")
+        proc = self.watch_cmd("start")
+        self.addCleanup(lambda: self.watch_cmd("stop"))
+        self.assertIn("started", proc.stdout, proc.stderr)
+        home = self.pi_home()
+        self.assertRegex(home.name, r"^[a-z0-9]{8}$")
+        self.assertEqual((home / "filament-agent.md").read_text(),
+                         f"---\nid: {home.name}\nserver: filament\nengine: pi\ndir: {self.folder}\n---\n# My Pi Agent\n")
+        conf = (home / "filament-watch.conf").read_text()
+        for line in (f"agent={home.name}", "server=filament", "engine=pi", f"dir={self.folder}"):
+            self.assertIn(line + "\n", conf)
+        self.assertFalse((self.folder / "filament-watch.conf").exists())
+        self.assertEqual((home / ".filament-watch/keep").read_text(), "x")
+        self.assertFalse(state.exists())
+        # Its Pi still runs on the folder's own agent directory, in the folder.
+        self.assertTrue(self.wait_for(lambda: self.started()))
+        run = self.started()[0]
+        self.assertEqual(run["agent_dir"], str(self.folder / ".pi-agent"))
+        self.assertEqual(run["cwd"], str(self.folder))
+        self.assertRegex(run["listener_id"], f":{home.name}$")
+        self.assertIn(str(home / "filament-agent.md"), (self.folder / ".pi/APPEND_SYSTEM.md").read_text())
+
+    def test_migrate_moves_the_desktop_apps_older_pi_agent(self):
+        self.desktop_pi()
+        proc = subprocess.run([BASH, str(self.watch), "migrate", "--json"],
+                              env={**self.env, "FILAMENT_WATCH_DESKTOP": "1"},
+                              capture_output=True, text=True, timeout=30)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["result"], "moved", proc.stdout + proc.stderr)
+        self.assertEqual(out["home"], str(self.pi_home()))
+        self.assertEqual(self.started(), [])
+        self.assertTrue((self.folder / ".pi-agent").is_dir())
+
+    def test_a_pi_folder_setup_didnt_make_stays_as_it_is(self):
+        out = json.loads(subprocess.run([BASH, str(self.watch), "migrate", "--json"], env=self.env,
+                                        capture_output=True, text=True, timeout=30).stdout)
+        self.assertEqual(out["result"], "nothing")
+        self.assertEqual(list(Path(self.env["FILAMENT_AGENTS_DIR"]).glob("*/filament-agent.md")), [])
 
 
 if __name__ == "__main__":

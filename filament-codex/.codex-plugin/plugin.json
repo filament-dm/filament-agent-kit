@@ -1,6 +1,6 @@
 {
   "name": "filament",
-  "version": "0.4.10",
+  "version": "0.4.11",
   "description": "Run a Codex chat as your agent on Filament: set up an agent's folder, then answer Filament messages from it.",
   "author": {
     "name": "Filament",
@@ -9,6 +9,7 @@
   "homepage": "https://filament.dm",
   "repository": "https://github.com/filament-dm/filament-agent-kit",
   "skills": "./skills/",
+  "hooks": "./hooks/codex-hooks.json",
   "interface": {
     "displayName": "Filament",
     "shortDescription": "Run your Filament agent from Codex",

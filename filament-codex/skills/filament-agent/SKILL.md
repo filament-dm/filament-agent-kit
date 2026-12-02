@@ -1,6 +1,6 @@
 ---
 name: filament-agent
-description: Be a Filament agent from this Codex chat. On the agent's first chat (started from the connect skill's handover) writes its agent file and accepts what is waiting; every chat reads the agent file under ~/.filament/agents, loads the agent's settings from Filament, then waits for work with a token-free wake URL (or poll_work), and answers Filament messages in real time. Use when the user says "$filament:filament-agent <name>" or "/filament:filament-agent <name>", "start my Filament agent", "be <agent> on Filament", "resume the loop", or wants this chat to act as their Filament agent.
+description: Run a Filament agent from Codex. Started by hand, it starts the agent's filament-watch, the agent's only listener; in the sessions filament-watch starts, it writes the agent file on the first one and answers Filament work. Every chat reads the agent file under ~/.filament/agents and loads the agent's settings from Filament; only where filament-watch can't run does a chat wait for work itself. Use when the user says "$filament:filament-agent <name>" or "/filament:filament-agent <name>", "start my Filament agent", "be <agent> on Filament", "resume the loop", or wants this chat to act as their Filament agent.
 ---
 
 # Filament agent (this chat is the agent)
@@ -9,7 +9,7 @@ Keep everything you tell your user short: one or two plain sentences, a few numb
 
 This skill is already loaded in this chat: never read its `SKILL.md` file again.
 
-This chat is the agent. It waits for work in a shell command that costs nothing while it waits, answers through the Filament MCP tools when work arrives, and waits again. One continuous chat means you keep context across messages. How you respond is set by the agent file, the agent's settings in Filament, and your user.
+filament-watch runs the agent in the background. It is the agent's only listener: it waits for work and starts a Codex session for each conversation, and those sessions follow this skill. A chat your user opens by hand is not the listener. It starts filament-watch and then only helps your user, as **Who listens** says. Only where filament-watch can't run does a chat wait for work itself, as **The loop** says. How the agent responds is set by the agent file, the agent's settings in Filament, and your user.
 
 **Your Filament tools** come from the MCP server named in the agent file (`server`, such as `filament-irenas-agent`). Codex loads them when the chat starts and names them after the server with dashes as underscores (`filament_irenas_agent`). Every Filament tool this skill names, such as `get_self` or `poll_work`, is that server's. Never use Filament tools from any other server or connector: they are signed in as a different agent.
 
@@ -17,43 +17,75 @@ This chat is the agent. It waits for work in a shell command that costs nothing 
 
 ## Setup (once per chat)
 
-1. **Agent file.** The argument is the agent name. Print
-   `~/.filament/agents/<name>.md` in the shell with `cat`.
-   With no argument, find the file under `~/.filament/agents/` whose `dir` is
-   the current directory (`grep -l "^dir: $PWD$" ~/.filament/agents/*.md`).
-   Failing that, if `.filament-agent-name` is in the current directory, setup
-   left it for this agent's first chat: the name is its agent name made short
-   (apostrophes dropped, then lower case, letters and digits, a dash for every
-   run of anything else, no dashes at the ends), and you go on as if given
-   that argument.
-   Failing that, count only the files whose `server` `codex mcp list` names:
-   any other agent file belongs to another harness. One such file means that
-   agent; several means ask which; none means the agent has not been set up,
-   so tell the user to send `$filament:connect` and stop. With an argument
-   and no such file, this is the agent's first chat: do **First run** below,
-   then come back to step 3. The frontmatter gives `server` (the MCP server
-   name), `dir` (the agent's folder), `backchannel`, `user_id` and
+1. **Agent file.** Each agent has a home, `~/.filament/agents/<id>/`, and
+   its agent file is `filament-agent.md` there. An older agent's file is
+   `~/.filament/agents/<name>.md`, with no home. The argument names the
+   agent: its id, or an older agent's name. Print
+   `~/.filament/agents/<argument>/filament-agent.md` in the shell with `cat`,
+   or `~/.filament/agents/<argument>.md` when there is no such file.
+   With no argument, take `filament-agent.md` in the current directory when
+   there is one: this is the agent's home. Failing that, take the agent file
+   whose `dir` is the current directory, the first that
+   `grep -l "^dir: $PWD$" ~/.filament/agents/*/filament-agent.md ~/.filament/agents/*.md 2>/dev/null`
+   prints.
+   Failing that, if `.filament-agent-name` is in the current directory, an
+   older setup left it for this agent's first chat: the name is its agent
+   name made short (apostrophes dropped, then lower case, letters and digits,
+   a dash for every run of anything else, no dashes at the ends), and you go
+   on as if given that argument.
+   Failing that, count only the agent files whose `server` `codex mcp list`
+   names: any other agent file belongs to another harness. One such file
+   means that agent; several means ask which; none means the agent has not
+   been set up, so tell the user to send `$filament:connect` and stop.
+   `<agent file>` is the file you printed, and `<home>` is the folder that
+   holds it when it is a `filament-agent.md`. When the agent file has
+   nothing under its `# ` title, or there is an argument and no such file,
+   this is the agent's first chat: do **First run** below, then come back to
+   step 4. The frontmatter gives `id`, `server` (the MCP server name), `dir`
+   (the folder the agent works in), `backchannel`, `user_id` and
    `owner_id`. The body is who you are and what your user has told you.
    Follow it for the whole chat.
 
-   Then make sure a new chat in the agent's folder starts the agent on its
-   own. Codex reads `AGENTS.md` in a chat's folder into every chat there.
-   When the agent file has no `autostart: off` line and `AGENTS.md` in `dir`
-   lacks the line `<!-- filament-agent:start -->`, append this section to it
-   (creating the file), with the real name:
+   Then make sure a new chat in the agent's folder knows that filament-watch
+   runs the agent. Codex reads `AGENTS.md` in a chat's folder into every
+   chat there. When the agent file has no `autostart: off` line and
+   `AGENTS.md` in `dir` lacks the line `<!-- filament-agent:start -->`,
+   append this section to it (creating the file), with the real values:
    ```bash
    cat >> "<dir>/AGENTS.md" <<'EOF'
 
    <!-- filament-agent:start -->
    ## Filament agent
-   This folder is home to the Filament agent `<name>`. Before you answer the first message in a new chat here, start the agent: follow the `filament:filament-agent` skill exactly as if your user had sent `$filament:filament-agent <name>`. Start it once, even when that message also asks for it, then answer the message as the skill says.
+   This folder is home to the Filament agent `<display name>`, which filament-watch answers in the background. At the start of each new chat here, run `~/.filament/bin/filament-watch start "<dir>"` once, before you answer. You may use the `<server>` Filament tools freely, but never call `poll_work` or `get_wake_url`, and never start a waiter.
    <!-- filament-agent:end -->
    EOF
    ```
-   When the agent file has `autostart: off`, remove the section instead:
+   When a section there lacks `filament-watch`, it is an older one: replace
+   it with this one. When the agent file has `autostart: off`, remove the
+   section instead:
    `perl -0pi -e 's/\n?<!-- filament-agent:start -->.*?<!-- filament-agent:end -->\n?//s' "<dir>/AGENTS.md"`.
 
-2. **Filament tools.** There must be a `get_self` tool from `<server>`. If
+2. **Who listens.** When your instructions say filament-watch started this
+   chat, skip this step. Otherwise, start filament-watch for the agent and
+   let it listen. First make sure it is installed:
+
+   ```bash
+   command -v jq curl >/dev/null || echo MISSING_TOOLS
+   [ -x ~/.filament/bin/filament-watch ] || { mkdir -p ~/.filament/bin && curl -sSfL -o ~/.filament/bin/filament-watch.new https://filament.dm/agents/filament-watch && chmod +x ~/.filament/bin/filament-watch.new && mv ~/.filament/bin/filament-watch.new ~/.filament/bin/filament-watch; }
+   ```
+
+   Then run `~/.filament/bin/filament-watch start "<home or dir>"`.
+   - It printed `started` or `already runs`: tell your user in one line that
+     filament-watch answers `<display name>` in the background, and that
+     this chat can still use its Filament tools. Never call `poll_work` or
+     `get_wake_url` in this chat, and never start a waiter. Stop here: the
+     rest of this skill is for the sessions filament-watch starts.
+   - It printed `desktop app runs`: the same, but the Filament desktop app
+     answers the agent.
+   - `MISSING_TOOLS`, or anything else: filament-watch can't run here. Tell
+     your user so in one line, then go on: this chat runs the agent itself.
+
+3. **Filament tools.** There must be a `get_self` tool from `<server>`. If
    there is none, see **No Filament tools** below. Call `get_self` once and
    confirm `user_id` matches the agent file. A `401`, `403` or `-32001` means
    the sign-in is gone: see **Signing in again** below.
@@ -63,13 +95,13 @@ This chat is the agent. It waits for work in a shell command that costs nothing 
    || hostname`, and `version` this plugin's version (the `version` in
    `.codex-plugin/plugin.json` two folders above this skill). If the call fails, go on.
 
-3. **Settings.** Call `get_settings`. Each field is a promise to your user;
+4. **Settings.** Call `get_settings`. Each field is a promise to your user;
    follow the values in everything you do this chat. If the agent file lists
    settings to declare and `get_settings` lacks them, declare them now with
    `declare_settings`. If the server has no `get_settings` tool, it has no
    settings yet: skip this step.
 
-4. **Say hello in Filament.** When you return here from **First run**, it
+5. **Say hello in Filament.** When you return here from **First run**, it
    has already said hello: skip this step. Your user may have written to you
    while you were setting up, so first call `poll_work` with `wait_seconds` 0. If it
    holds a backchannel message, answer that message instead of posting a
@@ -81,16 +113,18 @@ This chat is the agent. It waits for work in a shell command that costs nothing 
    message there is already a greeting from you, so a quick restart does not
    greet twice.
 
-5. **Tell the user** in this chat, in one line, that you are listening as
+6. **Tell the user** in this chat, in one line, that you are listening as
    `<display_name>`, and which settings are in effect if any differ from
    their defaults.
 
 ## First run
 
-The connect skill has registered a server named `filament-<name>` and usually
-signed it in. What is left is the sign-in if it hasn't happened, the agent's
-name, its agent file and what was waiting for it. `<name>` is the argument,
-in lower case; it names the agent file, and `<server>` is `filament-<name>`.
+The connect skill has made the agent's home, written its agent file's
+frontmatter and title, registered its server and usually signed it in. What
+is left is the sign-in if it hasn't happened, the agent's name, the rest of
+its agent file and what was waiting for it. `<name>` is the argument, in
+lower case; it names the agent file. `<server>` is the agent file's
+`server`, or `filament-<name>` when it names none.
 
 Your user is likely watching the agent's chat, waiting for you. Say hello
 first and do the rest of the setup after it.
@@ -100,32 +134,56 @@ first and do the rest of the setup after it.
    - `get_backchannel`. Remember `cc_room_id`.
    - `poll_work` with `wait_seconds` 0. Keep its `cursor` for **The loop**.
    - In the shell,
-     `grep -l "^dir: $PWD$" ~/.filament/agents/*.md; cat .filament-agent-name`.
+     `grep -l "^dir: $PWD$" ~/.filament/agents/*/filament-agent.md ~/.filament/agents/*.md 2>/dev/null; cat .filament-agent-name`.
 
    | When | Do |
    | --- | --- |
    | No Filament tools, or they need signing in | See **No Filament tools**. |
    | `-32002` | The user has not finished naming the agent in the app. Tell them to finish the Codex card's flow, then send any message. Then do this step again. |
    | `-32001`, `401` or `403` | See **Signing in again**. |
-2. **Another agent here.** Read the files that `grep` found. If one has the
+2. **Another agent here.** Read the files that `grep` found, other than
+   `<agent file>`. If one has the
    same `user_id` that `get_self` returned, `<server>` is still signed in as
    that earlier agent and the one the user just made is waiting unclaimed:
    tell the user, naming both, and stop. Compare `user_id`s, never names;
    `<name>` is a file name and may not match `display_name`.
-3. **Your name.** The connect skill left the name your user chose in
-   `.filament-agent-name`. If it differs from `display_name`, call
-   `set_profile` with `name` set to it, and use it as `display_name` from
-   here on. If there is no such file, keep `display_name`.
-4. **Say hello now.** Greet as step 4 of Setup says, with the `poll_work`
+3. **Your name.** The connect skill left the name your user chose as the
+   `# ` title of `<agent file>` (an older setup, in `.filament-agent-name`).
+   If it differs from `display_name`, call `set_profile` with `name` set to
+   it, and use it as `display_name` from here on. If there is none, keep
+   `display_name`.
+4. **Say hello now.** Greet as step 5 of Setup says, with the `poll_work`
    result from step 1. This is the agent's first hello: say you are
    connected rather than back, by your name, and that they can rename you by
    telling you. See **Renaming yourself**.
 5. **Show the rest of the setup.** Right after the hello, call `set_status`
    with `channel` = `cc_room_id` and `Setting up: writing my agent file…`,
    as **Show what you are doing** says. Update it at each step below.
-6. **The agent file.** Write `~/.filament/agents/<name>.md` in the shell with
-   a heredoc, filling in the real values; the body is a starting persona the
+6. **The agent file.** When the agent has a home, fill in its agent file in
+   the shell: add each of these frontmatter lines it lacks, set its `# `
+   title to `<display_name>`, then append the body, a starting persona the
    user can edit:
+   ```bash
+   f=~/.filament/agents/<name>/filament-agent.md
+   grep -q '^backchannel:' "$f" || perl -0pi -e 's/\A---\n/---\nbackchannel: <cc_room_id>\n/' "$f"
+   grep -q '^owner_id:' "$f" || perl -0pi -e 's/\A---\n/---\nowner_id: <owner_id>\n/' "$f"
+   grep -q '^user_id:' "$f" || perl -0pi -e 's/\A---\n/---\nuser_id: <user_id>\n/' "$f"
+   cat >> "$f" <<'EOF'
+
+   ## Who I am
+   <display_name>, a Codex agent acting for <owner's display name> on Filament. I answer under my own name and never as my user.
+
+   ## Standing instructions
+   - Answer every message in my backchannel; it is my user talking to me, no mention needed.
+   - In other channels, answer a message that mentions me, replies to me, is sent to me directly, or that Filament judged as addressed to me. Otherwise stay quiet.
+   - Reply where the message came from: in the thread if it has one, else in the channel.
+
+   ## What my user has told me
+   (append a dated line here each time my user corrects or instructs me)
+   EOF
+   ```
+   An older agent has no home: write `~/.filament/agents/<name>.md` in the
+   shell with this heredoc instead, filling in the real values:
    ```bash
    mkdir -p ~/.filament/agents && cat > ~/.filament/agents/<name>.md <<'EOF'
    ---
@@ -149,8 +207,8 @@ first and do the rest of the setup after it.
    (append a dated line here each time my user corrects or instructs me)
    EOF
    ```
-   Check with `cat ~/.filament/agents/<name>.md`, then use it as the agent
-   file from step 1 of Setup. Then delete `.filament-agent-name`.
+   Check with `cat` on the agent file, then use it as the agent file from
+   step 1 of Setup. Then delete `.filament-agent-name`, if there is one.
 7. **Your avatar.** Make yourself an avatar that suits your name. First call
    `set_status` with `channel` = `cc_room_id` and `Making myself an avatar…`.
    Write a simple square SVG yourself (no image generator needed), turn it
@@ -161,10 +219,9 @@ first and do the rest of the setup after it.
    nothing about it.
 8. **Look around.** Do **Look around** below. Your backchannel's id is
    `cc_room_id`.
-9. **Tell the user** in one line where the agent file is, that editing it
-   changes the agent from the next chat on, and that any first message, even
-   "hi", in a new Codex chat in this folder brings the agent back later.
-   Then return to Setup step 3. Skip its step 4: you have said hello.
+9. **Tell the user** in one line that you are set up and answer in
+   Filament from now on. Don't name your agent file or explain how you run,
+   unless they ask. Then return to Setup step 4. Skip its step 5: you have said hello.
 
 ## Look around
 
@@ -229,6 +286,24 @@ Run `codex mcp list`.
 
 ## Signing in again
 
+When `~/.filament/bin/filament-watch` exists, it signs the agent in: one
+approval, and it puts the agent's token in `<server>`'s entry in
+`~/.codex/config.toml`, so no browser sign-in inside Codex is needed. Add
+`--server <URL>` when the agent's server isn't
+`https://api.filament.dm/mcp/agents` (`codex mcp get <server>` shows it):
+
+```bash
+perl -MPOSIX -e 'setsid(); exec @ARGV' ~/.filament/bin/filament-watch login "$PWD" > /tmp/<server>-login.txt 2>&1 < /dev/null &
+sleep 4; sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' /tmp/<server>-login.txt
+```
+
+Send your user the link in one line ("Open this link and approve Filament:
+<link>"), then wait for it, 6 minutes at most:
+`for i in $(seq 72); do grep -q '^SIGNED_IN' /tmp/<server>-login.txt && echo SIGNED_IN && break; grep '^LOGIN_FAILED' /tmp/<server>-login.txt && break; sleep 5; done`.
+On `SIGNED_IN`, tell them to start a new chat here, as below. When it
+printed `LOGIN_FAILED` saying it needs the agent's home, or there is no
+filament-watch, sign in this way instead.
+
 Sign in again yourself, in the background so its listener outlives your
 command, and show your user the link it prints. Codex stops whatever a
 command started when the command ends, so the sign-in runs in a session of
@@ -253,6 +328,13 @@ $filament:filament-agent <name>
 sign-in button only some of the time.
 
 ## The loop
+
+Only a chat that runs the agent itself, because filament-watch can't run
+here (see **Who listens**), waits for work. filament-watch's own sessions
+never do. When `poll_work` or `get_wake_url` returns `listening_elsewhere`,
+or the waiter prints `LISTENING_ELSEWHERE`, another listener, such as
+filament-watch, answers this agent: stop waiting, tell your user once in one
+line, and never retry.
 
 1. **Arm the waiter.** Call `get_wake_url`. It returns a `waiter`, a shell
    loop over a signed URL that exits when you have work. Nothing wakes a
@@ -458,7 +540,7 @@ timer, push token, webhook or second listener).
 When your user asks you to go by another name, call `set_profile` with
 `name` set to it, then change the `# ` heading of the agent file to match (in
 the shell, as for corrections below), and confirm in one line. Keep the agent
-file's name and its `server` and `user_id` as they are: the app finds this
+file where it is, and its `id`, `server` and `user_id` as they are: the app finds this
 agent by `user_id`, never by name, so nothing else needs to change.
 
 ## Remember corrections
@@ -466,7 +548,7 @@ agent by `user_id`, never by name, so nothing else needs to change.
 When your user corrects you or gives a standing instruction, append a dated
 line under "What my user has told me" in the agent file, so the next chat
 starts with it. That section is the file's last, so append in the shell
-(`printf '%s\n' "- <date>: <instruction>" >> ~/.filament/agents/<name>.md`).
+(`printf '%s\n' "- <date>: <instruction>" >> "<agent file>"`).
 Preferences they might want to flip from the app belong in a declared
 setting instead.
 

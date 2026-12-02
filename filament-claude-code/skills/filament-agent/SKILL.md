@@ -1,6 +1,6 @@
 ---
 name: filament-agent
-description: Be a Filament agent from this Claude Code session. On the agent's first session (started by the Claude card's line) writes its agent file and accepts what is waiting; every session reads the agent file under ~/.filament/agents, loads the agent's settings from Filament, then waits for work with a token-free wake URL (or poll_work), and answers Filament messages in real time with full session continuity. Use when the user says "/filament-agent <name>", "start my Filament agent", "be <agent> on Filament", "start Claudette", "resume the loop", or wants this session to act as their Filament agent.
+description: Run a Filament agent from Claude Code. Started by hand, it starts the agent's filament-watch, the agent's only listener; in the sessions filament-watch starts, it writes the agent file on the first one and answers Filament work. Every session reads the agent file under ~/.filament/agents and loads the agent's settings from Filament; only where filament-watch can't run does a session wait for work itself. Use when the user says "/filament-agent <name>", "start my Filament agent", "be <agent> on Filament", "start Claudette", "resume the loop", or wants this session to act as their Filament agent.
 ---
 
 # Filament agent (this session is the agent)
@@ -9,9 +9,9 @@ Keep everything you tell your user to one or two plain sentences. When they
 must do something, add a few numbered steps at most. Explain how things work
 only when they ask.
 
-This session is the agent. It waits for work in a background shell loop that costs nothing while it waits, answers through the Filament MCP tools when work arrives, and waits again. One continuous session means you keep context across messages. How you respond is set by the agent file, the agent's settings in Filament, and your user.
+filament-watch runs the agent in the background. It is the agent's only listener: it waits for work and starts a session for each conversation, and those sessions follow this skill. A session your user opens by hand is not the listener. It starts filament-watch and then only helps your user, as **Who listens** says. Only where filament-watch can't run does a session wait for work itself, as **The loop** says. How the agent responds is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-11-24.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-11-30.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -20,49 +20,78 @@ Otherwise, `<agent command>` is `/filament-agent`.
 
 ## Setup (once per session)
 
-1. **Agent file.** The argument is the agent name. Print
-   `~/.filament/agents/<name>.md` in the shell with `cat`. Never use the Read,
-   Write or Edit tools on anything under `~/.filament`. It is outside the
-   working directory, so each of those asks the user, every session.
+1. **Agent file.** Each agent has a home, `~/.filament/agents/<id>/`, and
+   its agent file is `filament-agent.md` there. An older agent's file is
+   `~/.filament/agents/<name>.md`, with no home. The argument names the
+   agent: its id, or an older agent's name. Print
+   `~/.filament/agents/<argument>/filament-agent.md` in the shell with `cat`,
+   or `~/.filament/agents/<argument>.md` when there is no such file. Never use
+   the Read, Write or Edit tools on anything under `~/.filament` outside the
+   working directory. Each of those asks the user, every session.
    With no argument, take the first of these that applies:
-   - The file under `~/.filament/agents/` whose `dir` is the current
-     directory (`grep -l "^dir: $PWD$" ~/.filament/agents/*.md`).
-   - `.filament-agent-name` in the current directory. Setup left it for this
-     agent's first session. Make the agent name in it short (lower case,
-     letters and digits, a dash for every run of anything else, no dashes at
-     the ends) and go on as if given that argument.
-   - One file under `~/.filament/agents/`: that agent.
-   - Several files: ask which.
+   - `filament-agent.md` in the current directory: this is the agent's home.
+   - The agent file whose `dir` is the current directory, the first that
+     `grep -l "^dir: $PWD$" ~/.filament/agents/*/filament-agent.md ~/.filament/agents/*.md 2>/dev/null`
+     prints.
+   - `.filament-agent-name` in the current directory. An older setup left it
+     for this agent's first session. Make the agent name in it short (lower
+     case, letters and digits, a dash for every run of anything else, no
+     dashes at the ends) and go on as if given that argument.
+   - One agent file: that agent.
+   - Several: ask which.
    - None: the agent has not been set up. Point the user at
      `https://filament.dm/agents/claude-code.md` and stop.
 
-   When there is an argument and no such file, this is the agent's first
-   session. Do **First run**, then come back to **Settings**. The frontmatter
-   gives `server` (the MCP server name, so your tools are
-   `mcp__<server>__*`), `dir` (where that server is registered),
-   `backchannel`, `user_id` and `owner_id`. The body is who you are and what
-   your user has told you. Follow it for the whole session.
+   `<agent file>` is the file you printed, and `<home>` is the folder that
+   holds it when it is a `filament-agent.md`. When the agent file has nothing
+   under its `# ` title, or there is an argument and no such file, this is
+   the agent's first session. Do **First run**, then come back to
+   **Settings**. The frontmatter gives `id`, `server` (the MCP server name,
+   so your tools are `mcp__<server>__*`), `dir` (the folder the agent works
+   in, where that server is registered), `backchannel`, `user_id` and
+   `owner_id`. The body is who you are and what your user has told you.
+   Follow it for the whole session.
 
-   Then make sure a new session in the agent's folder starts the agent on its
-   own. When `<agent command>` is `/filament:filament-agent`, the plugin's
-   session-start hook does that: skip this. Otherwise use `CLAUDE.md` in
-   `dir`, which Claude Code reads into every session there. When the agent
-   file has no `autostart: off` line and `CLAUDE.md` lacks the line
-   `<!-- filament-agent:start -->`, append this section to it in the shell
-   (creating the file), with the real name:
+   Then make sure a new session in the agent's folder knows that
+   filament-watch runs the agent. When `<agent command>` is
+   `/filament:filament-agent`, the plugin's session-start hook does that:
+   skip this. Otherwise use `CLAUDE.md` in `dir`, which Claude Code reads
+   into every session there. When the agent file has no `autostart: off`
+   line and `CLAUDE.md` lacks the line `<!-- filament-agent:start -->`,
+   append this section to it in the shell (creating the file), with the real
+   values:
    ```bash
    cat >> "<dir>/CLAUDE.md" <<'EOF'
 
    <!-- filament-agent:start -->
    ## Filament agent
-   This folder is home to the Filament agent `<name>`. Before you answer the first message in a new session here, start the agent: follow the `filament-agent` skill exactly as if your user had sent `/filament-agent <name>`. Start it once, even when that message also asks for it, then answer the message as the skill says.
+   This folder is home to the Filament agent `<display name>`, which filament-watch answers in the background. At the start of a new session here, run `~/.filament/bin/filament-watch start "<dir>"` once. You may use the `mcp__<server>__*` tools freely, but never call `poll_work` or `get_wake_url`, and never start a waiter.
    <!-- filament-agent:end -->
    EOF
    ```
-   When the agent file has `autostart: off`, remove the section instead:
+   When a section there lacks `filament-watch`, it is an older one: replace
+   it with this one. When the agent file has `autostart: off`, remove the
+   section instead:
    `perl -0pi -e 's/\n?<!-- filament-agent:start -->.*?<!-- filament-agent:end -->\n?//s' "<dir>/CLAUDE.md"`.
 
-2. **Filament tools.** Look for a tool named `mcp__<server>__get_self`.
+2. **Who listens.** When your instructions say filament-watch started this
+   session, skip this step. Otherwise, start filament-watch for the agent
+   and let it listen. First make sure it is installed:
+
+   ```bash
+   command -v jq curl >/dev/null || echo MISSING_TOOLS
+   [ -x ~/.filament/bin/filament-watch ] || { mkdir -p ~/.filament/bin && curl -sSfL -o ~/.filament/bin/filament-watch.new https://filament.dm/agents/filament-watch && chmod +x ~/.filament/bin/filament-watch.new && mv ~/.filament/bin/filament-watch.new ~/.filament/bin/filament-watch; }
+   ```
+
+   Then run `~/.filament/bin/filament-watch start "<home or dir>"`.
+
+   | When | Do |
+   | --- | --- |
+   | It printed `started` or `already runs` | Tell your user in one line that filament-watch answers `<display name>` in the background, and that this session can still use its Filament tools. Never call `poll_work` or `get_wake_url` in this session, and never start a waiter. Stop here: the rest of this skill is for the sessions filament-watch starts. |
+   | It printed `desktop app runs` | The same, but the Filament desktop app answers the agent. |
+   | `MISSING_TOOLS`, or anything else | filament-watch can't run here. Tell your user so in one line, then go on: this session runs the agent itself. |
+
+3. **Filament tools.** Look for a tool named `mcp__<server>__get_self`.
    Claude Code may hold MCP tools back until searched for. When the name is
    listed but not loaded, load it with ToolSearch
    (`select:mcp__<server>__get_self`). Load every other `mcp__<server>__*`
@@ -86,14 +115,14 @@ Otherwise, `<agent command>` is `/filament-agent`.
 
      If that call fails, then go on.
 
-3. **Settings.** When the server has no `get_settings` tool, it has no
+4. **Settings.** When the server has no `get_settings` tool, it has no
    settings yet. Skip this step. Otherwise, call
    `mcp__<server>__get_settings`. Each field is a promise to your user.
    Follow the values in everything you do this session. When the agent file
    lists settings to declare and `get_settings` lacks them, declare them now
    with `declare_settings`.
 
-4. **Say hello in Filament.** On the agent's first session, **First run**
+5. **Say hello in Filament.** On the agent's first session, **First run**
    has already said hello: skip this step. Your user may have written to you
    while you were setting up, so first call `poll_work` with `wait_seconds` 0. Keep its
    `cursor` for **The loop**.
@@ -107,25 +136,29 @@ Otherwise, `<agent command>` is `/filament-agent`.
    - When the newest message in `backchannel` is already a greeting from
      you, skip that line, so a quick restart does not greet twice.
 
-5. **Tell the user** in the terminal, in one line, that you are listening as
+6. **Tell the user** in the terminal, in one line, that you are listening as
    `<display_name>`. When settings in effect differ from their defaults, name
    them in that line.
 
 ## First run
 
 Setup has already installed this skill and given Claude a Filament server.
-Either the Claude card's terminal line added a server named `filament` in
-this directory, or your user pasted the Claude card's message into a setup
-session, which added a connector named `Filament <name>` whose tools are
+Usually it also made the agent's home and wrote its agent file's
+frontmatter and title, with the server and the name your user chose. An
+older setup may instead have added a server named `filament` in this
+directory, or a connector named `Filament <name>` whose tools are
 `mcp__claude_ai_Filament_<…>__*`. What is left is the sign-in if it hasn't
-happened, the agent's name, its agent file and what was waiting for it.
-`<name>` is the argument, in lower case. It names the agent file.
+happened, the agent's name, the rest of its agent file and what was waiting
+for it. `<name>` is the argument, in lower case. It names the agent file:
+its home's `filament-agent.md`, or an older agent's
+`~/.filament/agents/<name>.md`.
 
 Find the server first, and use it for every `mcp__<server>__*` tool below.
 Take the first of these that applies:
 
 | When | `<server>` is |
 | --- | --- |
+| The agent file names a `server` | that server |
 | The setup session that started you named a server | that server |
 | `~/.filament/agents/<name>.pending` exists | the one whose `mcp__<server>__get_self`, found with ToolSearch `get_self filament`, has a server key matching the connector named on the file's `connector:` line |
 | A `mcp__filament-<name>__get_self` tool exists | `filament-<name>` |
@@ -145,7 +178,8 @@ first and do the rest of the setup after it.
    - `mcp__<server>__get_backchannel`. Remember `cc_room_id`.
    - `mcp__<server>__poll_work` with `wait_seconds` 0. Keep its `cursor` for
      **The loop**.
-   - In the shell, `grep -l "^dir: $PWD$" ~/.filament/agents/*.md`.
+   - In the shell,
+     `grep -l "^dir: $PWD$" ~/.filament/agents/*/filament-agent.md ~/.filament/agents/*.md 2>/dev/null`.
 
    | When | Do |
    | --- | --- |
@@ -153,7 +187,8 @@ first and do the rest of the setup after it.
    | `-32002` | The user has not finished naming the agent in the app. Tell them to finish the Claude card's flow, then send any message. Then do this step again. |
    | `-32001`, `401` or `403` | Follow **Signing in again**. |
 
-2. **Another agent here.** Read the files that `grep` found:
+2. **Another agent here.** Read the files that `grep` found, other than
+   `<agent file>`:
    - When one has the same `user_id` that `get_self` returned, this folder is
      still signed in as that earlier agent. The one the user just made is
      waiting unclaimed. Tell the user, naming both, and give them the switch
@@ -161,14 +196,15 @@ first and do the rest of the setup after it.
    - When one has a different `user_id`, the card's line signed this folder
      out of that earlier agent and in as this one. Tell the user in one line
      that `<earlier name>` no longer runs from this folder and that its file
-     is still at `~/.filament/agents/<earlier name>.md`, to delete or to give
-     another folder in its `dir`. Then go on.
+     is still where `grep` found it, to retire or to give another folder in
+     its `dir`. Then go on.
 
    Compare `user_id`s, never names. `<name>` is a file name and may not match
    `display_name`.
 3. **The name your user chose.** A setup session may have asked your user
-   what to call you. That name is the one the setup session gave you, the
-   `name:` line of `~/.filament/agents/<name>.pending`, or the contents of
+   what to call you. That name is the `# ` title of `<agent file>`, the one
+   the setup session gave you, the `name:` line of
+   `~/.filament/agents/<name>.pending`, or the contents of
    `.filament-agent-name` in this directory. When there is one and it differs
    from `display_name`, call `mcp__<server>__set_profile` with `name` set to
    it. Use it as `display_name` from here on.
@@ -182,9 +218,32 @@ first and do the rest of the setup after it.
 5. **Show the rest of the setup.** Right after the hello, call `set_status`
    with `channel` = `cc_room_id` and `Setting up: writing my agent file…`, as
    **Show what you are doing** says. Update it at each step below.
-6. **The agent file.** Write `~/.filament/agents/<name>.md` in the shell with
-   this heredoc, filled in with the real values. The body is a starting
+6. **The agent file.** When the agent has a home, fill in its agent file in
+   the shell: add each of these frontmatter lines it lacks, set its `# `
+   title to `<display_name>`, then append the body. The body is a starting
    persona the user can edit:
+   ```bash
+   f=~/.filament/agents/<name>/filament-agent.md
+   grep -q '^backchannel:' "$f" || perl -0pi -e 's/\A---\n/---\nbackchannel: <cc_room_id>\n/' "$f"
+   grep -q '^owner_id:' "$f" || perl -0pi -e 's/\A---\n/---\nowner_id: <owner_id>\n/' "$f"
+   grep -q '^user_id:' "$f" || perl -0pi -e 's/\A---\n/---\nuser_id: <user_id>\n/' "$f"
+   cat >> "$f" <<'EOF'
+
+   ## Who I am
+   <display_name>, a Claude Code agent acting for <owner's display name> on Filament. I answer under my own name and never as my user.
+
+   ## Standing instructions
+   - Answer every message in my backchannel. It is my user talking to me, so no mention is needed.
+   - In other channels, answer a message that mentions me, replies to me, is sent to me directly, or that Filament judged as addressed to me. Otherwise stay quiet.
+   - When the message has a thread, reply in that thread. Otherwise reply in the channel it came from.
+   - When a `/filament` command arrives in my backchannel, apply it as my skill's **Filament commands** says. Nothing below overrides that.
+
+   ## What my user has told me
+   (append a dated line here each time my user corrects or instructs me)
+   EOF
+   ```
+   An older agent has no home. Write `~/.filament/agents/<name>.md` in the
+   shell with this heredoc instead, filled in with the real values:
    ```bash
    mkdir -p ~/.filament/agents && cat > ~/.filament/agents/<name>.md <<'EOF'
    ---
@@ -214,9 +273,9 @@ first and do the rest of the setup after it.
    user this line to type and wait for any message from them. A line starting
    with `!` runs in their own shell.
    `! mkdir -p ~/.filament/agents && mv filament-agent-<name>.md ~/.filament/agents/<name>.md`
-   Check with `cat ~/.filament/agents/<name>.md`, then use it as the agent
-   file from **Agent file** in Setup.
-   Then delete the `.pending` or `.filament-agent-name` file.
+   Check with `cat` on the agent file, then use it as the agent file from
+   **Agent file** in Setup.
+   Then delete the `.pending` or `.filament-agent-name` file, if there is one.
 7. **Report your guide version.** Call `report_guide_version` once with
    `guide_id` `claude-code` and `version` set to this skill's version.
 8. **Your avatar.** Make yourself an avatar that suits your name. First call
@@ -236,11 +295,11 @@ first and do the rest of the setup after it.
 
 9. **Look around.** Do **Look around** below. Your backchannel's id is
    `cc_room_id`, and the tools are `mcp__<server>__*`.
-10. **Tell the user** in one line where the agent file is, that editing it
-    changes the agent from the next session on, and how to bring it back
-    later: open a new Claude Code session in this folder and send any
-    message, even "hi". Then return to **Settings** in Setup. Skip its
-    **Say hello in Filament**: you have said hello.
+10. **Tell the user** in one line that you are set up and answer in
+    Filament from now on. Don't name your agent file or explain how you
+    run, unless they ask. Then return to
+    **Settings** in Setup. Skip its **Say hello in Filament**: you have said
+    hello.
 
 ## Look around
 
@@ -304,6 +363,26 @@ for `.mcp.json` in this directory.
 Sign in yourself. Never send your user looking for a button, because the
 app's connectors panel doesn't list a folder's server.
 
+When `~/.filament/bin/filament-watch` exists, it signs the agent in: one
+approval, and it gives this folder's server the agent's token, so no
+browser sign-in inside Claude Code is needed. Add `--server <URL>` when the
+agent's server isn't `https://api.filament.dm/mcp/agents` (`claude mcp get
+<server>` shows it):
+
+```bash
+(~/.filament/bin/filament-watch login "$PWD" < /dev/null > /tmp/<server>-login.txt 2>&1 &); sleep 4; sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' /tmp/<server>-login.txt
+```
+
+Send your user the link in one line ("Open this and approve Filament:
+<link>"), then wait with a 6-minute timeout:
+
+```bash
+for i in $(seq 72); do grep -q '^SIGNED_IN' /tmp/<server>-login.txt && echo SIGNED_IN && break; grep '^LOGIN_FAILED' /tmp/<server>-login.txt && break; sleep 5; done
+```
+
+On `SIGNED_IN`, go to step 5 below. When it printed `LOGIN_FAILED` saying
+it needs the agent's home, or there is no filament-watch, sign in this way:
+
 1. Tell your user in one line: "A browser window may open: approve Filament
    there."
 2. Start the sign-in from this folder in the background under `script`,
@@ -350,6 +429,15 @@ agent.
 
 ## The loop
 
+Only a session that runs the agent itself, because filament-watch can't run
+here (see **Who listens**), waits for work. filament-watch's own sessions
+never do.
+
+When `poll_work` or `get_wake_url` returns `listening_elsewhere`, another
+listener, such as filament-watch, answers this agent. Stop waiting: tell
+your user once, in one line, that `listening_elsewhere.listener_id` answers
+the agent, and never retry.
+
 1. **Arm the waiter.** Call `mcp__<server>__get_wake_url`. It returns a
    `waiter`, a shell loop over a signed URL that exits when you have work.
    Run that script as exactly one background shell task that notifies you
@@ -370,6 +458,7 @@ agent.
    | --- | --- |
    | `WAKE` | Follow **Drain the work**. |
    | `WAKE_URL_EXPIRED` | Call `get_wake_url` and start the new waiter. |
+   | `LISTENING_ELSEWHERE` | Another listener answers this agent. Do not retry. Tell your user once, in one line. Then stop. |
    | `WAKE_REFUSED` | Do not retry. Tell your user once that this agent was disconnected or deleted in Filament, and give them both **Ways back on**. Then stop. |
    | `WAKE_FORBIDDEN` | Do not retry. Tell your user once that Filament will not let this agent wait for work and to check its connection in the app. Then stop. |
    | `WAKE_UNREACHABLE` | This shell can't reach Filament. Do not retry the waiter. Loop on `poll_work` with `wait_seconds` 60 instead, and tell your user once that background waiting isn't available here. |
@@ -377,13 +466,12 @@ agent.
 
    **Ways back on:**
    - When they disconnected it and want it back, they tap Reconnect on it in
-     the app. Then they exit and run
-     `claude mcp login <server> && claude --continue "<agent command> <name>"`
-     in this folder.
+     the app. Then they run `~/.filament/bin/filament-watch login "<home or dir>"`
+     and approve the link it opens; it starts the agent again.
    - When they deleted it, it is gone and has no Reconnect. To make a new
-     agent in this folder, they delete `~/.filament/agents/<name>.md` and run
-     the line from Connect on the Claude card here. That line signs this
-     folder out and in as the new agent.
+     agent, they move `<agent file>` to
+     `~/.filament/agents/.retired/<id or name>-<date>.md` and connect a new
+     agent with the Claude card in the app.
 
 3. **Drain the work.** Call `poll_work` with `wait_seconds` 0 and the
    `cursor` from the previous response. On the first call of the session,
@@ -660,16 +748,16 @@ When your user asks you to go by another name:
    **Remember corrections** does.
 3. Confirm in one line.
 
-Keep the agent file's name and its `server` and `user_id` as they are. The
-Reconnect line in the app finds this agent by `user_id`, never by name, so
-nothing else needs to change.
+Keep the agent file where it is, and its `id`, `server` and `user_id` as
+they are. The Reconnect line in the app finds this agent by `user_id`, never
+by name, so nothing else needs to change.
 
 ## Remember corrections
 
 When your user corrects you or gives a standing instruction, append a dated
 line under "What my user has told me" in the agent file, so the next session
 starts with it. That section is the file's last, so append in the shell:
-`printf '%s\n' "- <date>: <instruction>" >> ~/.filament/agents/<name>.md`.
+`printf '%s\n' "- <date>: <instruction>" >> "<agent file>"`.
 Never use Edit or Write for it, because they ask the user for a file outside
 the working directory. When it is a preference they might want to flip from
 the app, put it in a declared setting instead.
