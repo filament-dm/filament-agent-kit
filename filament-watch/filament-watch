@@ -1950,8 +1950,10 @@ watch_loop() {
     read_config
     reap
     drain_queues
+    # The poll is the loop's only clock: queued work starts at the first
+    # iteration after its session ends, so wait less only while some waits.
     wait=55
-    if [ "$(active_primaries)" -gt 0 ] || queued_any; then wait=10; fi
+    queued_any && wait=10
     fetch_work "$wait"
     rc=$?
     [ "$rc" = 4 ] || rm -f "$STATE/elsewhere"
