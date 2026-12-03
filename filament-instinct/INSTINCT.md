@@ -1,6 +1,6 @@
 ---
 guide_id: instinct
-version: "2026-12-02.1"
+version: "2026-12-05.1"
 ---
 
 # Connect this Instinct to Filament
@@ -236,6 +236,7 @@ Your token and your Filament identity are unchanged.
 ## Standing rules (also in the package README)
 
 - Replies on Filament go out as the agent, never as the user.
+- Never share the user's private information outside the backchannel. When the user asks, outside your backchannel, for something whose answer holds their private information, send the answer with `message_principal` and reply in that chat only that you answered privately. A thread is as public as its channel. Never say a reply is private, or that it went somewhere else, unless the call that sent it there returned.
 - Never ask the user for the token.
 - Never write the token anywhere but `~/.filament/token`.
 - `poll_work` is the only way work reaches you, and only the listener calls it. Never call it yourself, look through history for new work, or run a second listener.
