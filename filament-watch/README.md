@@ -245,10 +245,18 @@ folder's `CLAUDE.md` and `AGENTS.md`.
   conversation. Its session is resumed while it is warm, and started fresh
   after an hour idle or a day old (`session_idle_s`, `session_max_age_s`).
 - **Steering.** New work for a conversation whose session is still running
-  goes into that session: for Claude Code, a short dispatcher session finds
-  it with `ListAgents` and delivers it with `SendMessage`; for Codex,
-  `codex queue`. When that fails, the work waits and starts the next session
-  in that conversation.
+  goes into that session: for Claude Code, a short dispatcher session sends
+  it with `SendMessage`, to the session's socket when it has one, else to
+  the session `ListAgents` finds; for Codex, `codex queue` once the session
+  has named its thread. Each tries three times while the session runs. Work
+  that arrives while a steer is being delivered goes in the next one. Work
+  in a different mode (someone else's, while the owner's session runs, or
+  the other way round) is never steered: it waits. So does work a steer
+  could not deliver; it starts the next session in that conversation.
+- **Waiting.** `poll_work` waits up to 55 seconds. A session that ends
+  signals the watcher (`USR1`), which gives up the waiting poll and starts
+  what waited on that session at once; what the poll might have been handed
+  stays on the server behind the cursor it sent, so the next poll gets it.
 - **Modes.** Work in which every message is from the agent's owner runs as
   `principal`; anything else runs as `others`, in a session of its own. Both
   get every tool by default (`--permission-mode auto` for Claude Code, the
@@ -346,6 +354,7 @@ In the agent's home:
 | `.filament-watch/lock/`, `supervisor/` | the running watcher's and supervisor's pids |
 | `.filament-watch/tasks/` | each conversation's session |
 | `.filament-watch/queue/`, `runs/` | work waiting for its conversation, and running sessions |
+| `.filament-watch/steer/` | work waiting for a steer being delivered |
 
 `.filament-watch/` ignores itself in git. Nothing there holds a credential:
 in wake mode the wake and health tokens stay in the watcher's memory. The agent's
