@@ -793,6 +793,42 @@ class WatchTests(unittest.TestCase):
         self.run_watch({**self.token_env(), "FAKE_ERROR": "Credit balance is too low"})
         self.assertRegex(self.log, r"session for \S+ failed \(exit 1\): Credit balance is too low")
 
+    def principal_notes(self):
+        return [c["arguments"]["markdown_body"] for c in self.server.calls if c["name"] == "message_principal"]
+
+    def test_a_usage_limit_says_so_once_and_status_shows_it(self):
+        limit = ("You've hit your org's monthly spend limit · run /usage-credits to ask your admin "
+                 "for a higher limit · your 5-hour limit resets 4:20pm (America/New_York)")
+        # Two threads, two sessions, both refused.
+        self.server.batches = [{"result": {"work": [
+            message_item("$e1"), message_item("$e2", thread="$root")], "cursor": "c1"}}]
+        self.run_watch({**self.token_env(), "FAKE_ERROR": limit})
+        self.assertEqual(len(self.claude_calls("work")), 2, self.log)
+        notes = self.principal_notes()
+        self.assertEqual(len(notes), 1, notes)
+        self.assertIn("Claude Code is out of usage", notes[0])
+        self.assertIn("resets 4:20pm", notes[0])
+        failure = json.loads(self.run_watch(self.token_env(), "status", "--json").stdout)["last_failure"]
+        self.assertEqual(failure["kind"], "usage")
+        self.assertIn("spend limit", failure["reason"])
+        self.assertRegex(failure["at"], r"^\d{4}-\d\d-\d\dT")
+
+    def test_a_signed_out_cli_says_to_sign_in(self):
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch({**self.token_env(), "FAKE_ERROR": "Not logged in · Please run /login"})
+        notes = self.principal_notes()
+        self.assertEqual(len(notes), 1, notes)
+        self.assertIn("isn't signed in", notes[0])
+
+    def test_a_finished_session_clears_the_last_failure(self):
+        self.state.mkdir(exist_ok=True)
+        (self.state / "last-failure").write_text('{"t": 1, "kind": "usage", "reason": "x"}')
+        (self.state / "told-usage").write_text("")
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch(self.token_env())
+        self.assertFalse((self.state / "last-failure").exists(), self.log)
+        self.assertFalse((self.state / "told-usage").exists())
+
     def test_another_thread_gets_its_own_session(self):
         self.server.batches = [{"result": {"work": [
             message_item("$e1"), message_item("$e2", thread="$root")], "cursor": "c1"}}]
@@ -1257,7 +1293,8 @@ class WatchTests(unittest.TestCase):
             "agent", "name", "home", "dir", "server", "engine", "running", "pid", "supervisor_pid",
             "mode", "version", "listener_id", "refused", "listening_elsewhere", "starts_at_login",
             "desktop_app", "log", "log_tail", "state", "transport", "started_at",
-            "supervisor_started_at", "script_version"})
+            "supervisor_started_at", "script_version", "last_failure"})
+        self.assertIsNone(status["last_failure"])
         self.assertEqual(stopped["state"], "stopped")
         self.assertIsNone(stopped["transport"])
         self.assertIsNone(stopped["started_at"])

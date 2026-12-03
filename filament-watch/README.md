@@ -291,8 +291,11 @@ script's), `listener_id`, `refused` (when Filament refused the agent),
 `starts_at_login`, `desktop_app`, `log`, `log_tail` (its last 10 lines),
 `state` (`running`, `restarting` between a watcher's runs, `refused` or
 `stopped`), `transport` (`token`, `wake` or `pi`, while it runs),
-`started_at` (when the running watcher started), `supervisor_started_at` and
-`script_version` (this script's). Times are UTC ISO 8601. Missing values are
+`started_at` (when the running watcher started), `supervisor_started_at`,
+`script_version` (this script's) and `last_failure`: the newest failed
+session's `{t, at, kind, reason, exit, engine}` until a session finishes,
+where `kind` is `usage` (the provider's usage, spend or rate limit),
+`signin` (its CLI isn't signed in) or `other`. Times are UTC ISO 8601. Missing values are
 `null`.
 
 ## Files
@@ -319,7 +322,8 @@ settings).
 ## Not yet
 
 - Without a token it can't write in Filament itself, so a failed session is
-  only logged; with one, it tells the owner in their backchannel.
+  only logged; with one, it tells the owner in their backchannel: what the
+  engine said, and for a usage limit or a lost sign-in only once an hour.
 - Steering into Codex needs Codex's app-server for `codex queue`.
 - Codex sessions use the agent's server as Codex's config registers it (the
   desktop app and the connect skill both register it there).

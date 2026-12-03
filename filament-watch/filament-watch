@@ -1045,15 +1045,51 @@ failure_reason() {
   printf '%s' "$why" | head -c 300
 }
 
+# What kind of failure a reason is: usage (the provider's usage, spend or
+# rate limit, or credit), signin (the CLI isn't signed in) or other.
+failure_kind() {
+  case $(printf '%s' "$1" | tr '[:upper:]' '[:lower:]') in
+    *"spend limit"* | *"usage limit"* | *"hit your limit"* | *"hit your org"* | *"-hour limit"* | \
+      *"weekly limit"* | *"credit balance is too low"* | *"out of extra usage"* | *"rate limit"* | \
+      *"rate_limit"* | *"quota"*) echo usage ;;
+    *"not logged in"* | *"/login"* | *"invalid api key"* | *"oauth token has expired"*) echo signin ;;
+    *) echo other ;;
+  esac
+}
+
+engine_label() {
+  case $ENGINE in claude) echo "Claude Code" ;; codex) echo Codex ;; pi) echo Pi ;; *) echo "$ENGINE" ;; esac
+}
+
+# Records a failed session for `status` (the desktop app shows it) and tells
+# the principal why. A limit or a lost sign-in fails every message, so those
+# are told once an hour; the record stays until a session finishes.
 failure_note() {
-  local key=$1 why=$2
+  local key=$1 rc=$2 why=$3 kind body engine
+  kind=$(failure_kind "$why")
+  engine=$(engine_label)
+  jq -nc --argjson t "$(now)" --arg kind "$kind" --arg reason "$why" --argjson rc "$(jnum "$rc")" \
+    --arg engine "$ENGINE" '{t: $t, kind: $kind, reason: $reason, exit: $rc, engine: $engine}' \
+    > "$STATE/last-failure" 2>/dev/null
   [ "$TRANSPORT" = token ] || return 0
-  mcp_tool message_principal "$(jq -nc --arg b "filament-watch: a session for some of your work failed ($why). It will run again with the next message there." \
-    '{markdown_body: $b}')" 30 >/dev/null 2>&1 || log "couldn't tell the principal about the failure"
+  if [ "$kind" != other ] && [ -n "$(find "$STATE/told-$kind" -mmin -60 2>/dev/null)" ]; then
+    log "already told the principal about this $kind failure in the last hour"
+    return 0
+  fi
+  case $kind in
+    usage) body="filament-watch: $engine is out of usage on this computer, so I can't answer for now. It said: ${why:-nothing}. Send your message again once the limit resets." ;;
+    signin) body="filament-watch: $engine on this computer isn't signed in, so I can't answer. It said: ${why:-nothing}. Sign it in again, then send your message again." ;;
+    *) body="filament-watch: a session for some of your work failed (exit $rc${why:+: $why}). It will run again with the next message there." ;;
+  esac
+  if mcp_tool message_principal "$(jq -nc --arg b "$body" '{markdown_body: $b}')" 30 >/dev/null 2>&1; then
+    [ "$kind" = other ] || touch "$STATE/told-$kind"
+  else
+    log "couldn't tell the principal about the failure"
+  fi
 }
 
 finish_run() {
-  local id=$1 base="$STATE/runs/$1" kind rc mode h t is_error cost tid key
+  local id=$1 base="$STATE/runs/$1" kind rc mode h t is_error cost tid key why
   kind=$(cat "$base.kind" 2>/dev/null)
   rc=$(cat "$base.rc" 2>/dev/null)
   rc=${rc:-1}
@@ -1076,11 +1112,13 @@ finish_run() {
       fi
       if [ "$rc" = 0 ] && [ "$is_error" != true ]; then
         log "session for $key finished"
+        rm -f "$STATE/last-failure" "$STATE"/told-*
       else
-        log "session for $key failed (exit $rc): $(failure_reason "$base.out" "$base.err")"
+        why=$(failure_reason "$base.out" "$base.err")
+        log "session for $key failed (exit $rc): $why"
         # A session that failed starts fresh next time.
         tset "$STATE/tasks/$h" "session_$mode" ""
-        failure_note "$key" "exit $rc"
+        failure_note "$key" "$rc" "$why"
       fi
       audit "$(jq -nc --arg key "$key" --argjson rc "$rc" --argjson t "$t" --argjson cost "${cost:-null}" \
         --arg err "$is_error" '{t: $t, event: "session_end", key: $key, rc: $rc, error: ($err == "true"), cost_usd: $cost}')"
@@ -2230,7 +2268,8 @@ status_cmd() {
       --arg listener "${listener:-$LISTENER_ID}" --arg refused "$refused" --argjson elsewhere "${elsewhere:-null}" \
       --argjson login "$login" --argjson desktop "$desktop" --arg log "$STATE/log" \
       --arg tail "$(tail -n 10 "$STATE/log" 2>/dev/null)" --arg state "$state" --arg started "$started" \
-      --arg sup_started "$sup_started" --arg script "$WATCH_VERSION" '
+      --arg sup_started "$sup_started" --arg script "$WATCH_VERSION" \
+      --argjson failure "$({ [ -s "$STATE/last-failure" ] && jq -c . "$STATE/last-failure"; } 2>/dev/null || echo null)" '
       def nul: if . == "" then null else . end;
       {agent: $agent, name: ($name | nul), home: ($home | nul), dir: $dir, server: $server,
        engine: $engine, running: ($pid != ""), pid: ($pid | nul | if . then tonumber else . end),
@@ -2240,7 +2279,8 @@ status_cmd() {
        log: $log, log_tail: ($tail | split("\n") | map(select(. != ""))),
        state: $state, transport: ($mode | nul),
        started_at: ($started | nul | if . then (tonumber | todate) else . end),
-       supervisor_started_at: ($sup_started | nul), script_version: $script}'
+       supervisor_started_at: ($sup_started | nul), script_version: $script,
+       last_failure: ($failure | if . then .at = (.t | todate) else . end)}'
     return 0
   fi
   if [ -n "$pid" ]; then echo "running (pid $pid)"; else echo "not running"; fi
