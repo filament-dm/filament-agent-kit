@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-02.5"
+WATCH_VERSION="2026-12-03.1"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -28,6 +28,19 @@ USER_HOME=$HOME
 if [ -n "$ON_WINDOWS" ] && command jq -b -n 1 >/dev/null 2>&1; then
   jq() { command jq -b "$@"; }
 fi
+# A Windows folder from its variable (APPDATA, LOCALAPPDATA), or its usual
+# place in the profile when the variable is unset.
+win_dir() {
+  if [ -n "${!1:-}" ]; then cygpath -u "${!1}"; else printf '%s/%s' "$USER_HOME" "$2"; fi
+}
+# Runs an agent CLI without the agent's token. Under Git Bash, MSYS rewrites
+# an argument that looks like a path for a Windows program, so the prompt
+# "/filament-agent x" reached Claude as "C:/Program Files/Git/filament-agent
+# x"; arguments starting /filament are left alone. Only those: the setting
+# passes to the CLI's own children, and a CLI that is a script (npm's claude)
+# hands node a path that still needs rewriting.
+AGENT_ENV=(env -u FILAMENT_AGENT_TOKEN)
+[ -n "$ON_WINDOWS" ] && AGENT_ENV+=("MSYS2_ARG_CONV_EXCL=/filament${MSYS2_ARG_CONV_EXCL:+;$MSYS2_ARG_CONV_EXCL}")
 # A path as a Windows program reads it (C:\...); unchanged elsewhere.
 native_path() { if [ -n "$ON_WINDOWS" ]; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
 # ~/.filament: on Windows %USERPROFILE%\.filament, as the desktop app reads it.
@@ -476,10 +489,10 @@ desktop_claude_roots() {
   if [ -n "${FILAMENT_WATCH_CLAUDE_DESKTOP:-}" ]; then
     printf '%s\n' "$FILAMENT_WATCH_CLAUDE_DESKTOP"
   elif [ -n "$ON_WINDOWS" ]; then
-    for d in "$(cygpath -u "${LOCALAPPDATA:-$USERPROFILE\\AppData\\Local}")"/Claude-Data/claude_*/claude-code; do
+    for d in "$(win_dir LOCALAPPDATA AppData/Local)"/Claude-Data/claude_*/claude-code; do
       [ -d "$d" ] && printf '%s\n' "$d"
     done
-    printf '%s\n' "$(cygpath -u "${APPDATA:-$USERPROFILE\\AppData\\Roaming}")/Claude/claude-code"
+    printf '%s\n' "$(win_dir APPDATA AppData/Roaming)/Claude/claude-code"
   else
     printf '%s\n' "$HOME/Library/Application Support/Claude/claude-code"
   fi
@@ -640,7 +653,7 @@ fetch_tool() {
   fi
   case $ENGINE in
     claude)
-      out=$(cd "$AGENT_DIR" && MAX_MCP_OUTPUT_TOKENS=200000 env -u FILAMENT_AGENT_TOKEN \
+      out=$(cd "$AGENT_DIR" && MAX_MCP_OUTPUT_TOKENS=200000 "${AGENT_ENV[@]}" \
         "$bin" -p "Call mcp__${SERVER}__${name} once, $how" \
         --model "$FETCH_MODEL" --output-format stream-json --verbose \
         --permission-mode dontAsk --tools "" --allowedTools "mcp__${SERVER}__${name}" \
@@ -652,7 +665,7 @@ fetch_tool() {
           else ([.content[]? | select(.type == "text") | .text] | join("")) end] | first // empty' 2>/dev/null)
       ;;
     codex)
-      out=$(cd "$AGENT_DIR" && env -u FILAMENT_AGENT_TOKEN "$bin" exec --json --skip-git-repo-check \
+      out=$(cd "$AGENT_DIR" && "${AGENT_ENV[@]}" "$bin" exec --json --skip-git-repo-check \
         -c 'sandbox_mode="read-only"' -c 'model_reasoning_effort="low"' \
         "$FETCH_NOTE
 
@@ -923,7 +936,7 @@ start_primary() {
       else
         cmd=(--resume "$sid")
       fi
-      cmd=(env -u FILAMENT_AGENT_TOKEN "$bin" -p "$prompt" --output-format json
+      cmd=("${AGENT_ENV[@]}" "$bin" -p "$prompt" --output-format json
         --append-system-prompt "$(session_notes)" "${cmd[@]}")
       [ -n "$MODEL" ] && cmd+=(--model "$MODEL")
       if [ "$mode" = principal ]; then
@@ -936,7 +949,7 @@ start_primary() {
       [ "$fresh" = yes ] && { tset "$task" "session_$mode" ""; prompt="$(session_notes)
 
 $prompt"; }
-      cmd=(env -u FILAMENT_AGENT_TOKEN "$bin" exec)
+      cmd=("${AGENT_ENV[@]}" "$bin" exec)
       [ "$fresh" = no ] && cmd+=(resume "$sid")
       cmd+=(--json --skip-git-repo-check)
       if [ "$mode" = principal ]; then
@@ -965,7 +978,7 @@ $item"
     claude)
       started=$(cat "$STATE/runs/$h.started" 2>/dev/null || now)
       age=$(($(now) - started))
-      run_bg "d-$h" dispatcher "$mode" env -u FILAMENT_AGENT_TOKEN "$bin" -p \
+      run_bg "d-$h" dispatcher "$mode" "${AGENT_ENV[@]}" "$bin" -p \
         "You are filament-watch's steering dispatcher. New work arrived while another Claude Code session (the primary) is still working in this folder on the same conversation. Your only job is to deliver it into that running session.
 
 The primary is a claude process with OS pid $(cat "$STATE/runs/$h.pid" 2>/dev/null), started about ${age}s before you, in $AGENT_DIR.
@@ -1448,13 +1461,13 @@ first_run() {
       local command=/filament:filament-agent
       [ -f "$AGENT_DIR/.claude/skills/filament-agent/SKILL.md" ] ||
         [ -f "$USER_HOME/.claude/skills/filament-agent/SKILL.md" ] && command=/filament-agent
-      cmd=(env -u FILAMENT_AGENT_TOKEN "$bin" -p "$command $NAME"
+      cmd=("${AGENT_ENV[@]}" "$bin" -p "$command $NAME"
         --append-system-prompt "$FIRST_NOTE" --permission-mode "$PRINCIPAL_PERMISSION"
         --allowedTools "mcp__${SERVER}" --output-format json)
       [ -n "$MODEL" ] && cmd+=(--model "$MODEL")
       ;;
     codex)
-      cmd=(env -u FILAMENT_AGENT_TOKEN "$bin" exec --json --skip-git-repo-check)
+      cmd=("${AGENT_ENV[@]}" "$bin" exec --json --skip-git-repo-check)
       while IFS= read -r line; do cmd+=("$line"); done < <(codex_write_args)
       [ -n "$MODEL" ] && cmd+=(-m "$MODEL")
       cmd+=("$FIRST_NOTE
@@ -1503,7 +1516,7 @@ own_the_start() {
   local f
   for f in "$AGENT_DIR/CLAUDE.md" "$AGENT_DIR/AGENTS.md"; do
     [ -f "$f" ] && grep -q 'filament-agent:start' "$f" &&
-      perl -0pi -e 's/\n?<!-- filament-agent:start -->(?:(?!filament-watch).)*?<!-- filament-agent:end -->\n?//s' "$f"
+      perl -0pi -e 's/(?:\r?\n)?<!-- filament-agent:start -->(?:(?!filament-watch).)*?<!-- filament-agent:end -->(?:\r?\n)?//s' "$f"
   done
   return 0
 }
@@ -2264,7 +2277,7 @@ login_ours() {
 desktop_app_runs() {
   local f d data="$HOME/Library/Application Support"
   # Electron's userData on Windows is under %APPDATA%.
-  [ -n "$ON_WINDOWS" ] && data=$(cygpath -u "${APPDATA:-$USERPROFILE\\AppData\\Roaming}")
+  [ -n "$ON_WINDOWS" ] && data=$(win_dir APPDATA AppData/Roaming)
   for f in "$data"/{electron-app,"Filament Alpha","Filament Beta"}/{local-agent-sessions,claude-agents}.json; do
     [ -f "$f" ] || continue
     while IFS= read -r d; do
@@ -2496,7 +2509,8 @@ sign_in_cmd() {
   expires=$(oauth_field expires_in)
   case $interval in '' | *[!0-9]*) interval=5 ;; esac
   case $expires in '' | *[!0-9]*) expires=600 ;; esac
-  # Kept out of curl's arguments, where any process could read it.
+  # Kept out of curl's arguments, where any process could read it. Git Bash
+  # leaves a path after "name@" as it is, so a native curl gets C:\... .
   (umask 077 && printf '%s' "$(oauth_field device_code)" > "$STATE/.device_code")
   [ -s "$STATE/.device_code" ] && [ -n "$link" ] || sign_in_failed "Filament gave no sign-in link (HTTP $code)"
   printf 'APPROVE %s\nCODE %s\n' "$link" "$user_code"
@@ -2510,7 +2524,7 @@ sign_in_cmd() {
   while [ "$(now)" -lt "$deadline" ]; do
     sleep "$interval"
     oauth_post /token --data-urlencode "grant_type=$DEVICE_GRANT" \
-      --data-urlencode "device_code@$STATE/.device_code" --data-urlencode "client_id=$client_id" >/dev/null
+      --data-urlencode "device_code@$(native_path "$STATE/.device_code")" --data-urlencode "client_id=$client_id" >/dev/null
     token=$(oauth_field access_token)
     [ -n "$token" ] && break
     err=$(oauth_field error)
