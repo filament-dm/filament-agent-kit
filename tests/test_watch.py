@@ -202,6 +202,12 @@ else:
     time.sleep(float(os.environ.get("FAKE_WORK_SECONDS", "0.3")))
     (fake / "done").mkdir(exist_ok=True)
     (fake / "done" / str(time.time())).write_text("")
+    if os.environ.get("FAKE_API_ERROR"):
+        # Claude Code's result when the API refused the turn.
+        print(json.dumps({"type": "result", "is_error": True, "terminal_reason": "api_error",
+                          "api_error": os.environ["FAKE_API_ERROR"],
+                          "result": os.environ.get("FAKE_API_RESULT", "You've hit your limit")}))
+        sys.exit(1)
     print(json.dumps({"type": "result", "is_error": False, "total_cost_usd": 0.01,
                       "session_id": value("--session-id") or value("--resume")}))
 '''
@@ -233,7 +239,10 @@ FAKE_CODEX = r'''#!/usr/bin/env python3
 import json, os, sys
 # Codex reports a failed turn in its --json events on stdout.
 print(json.dumps({"type": "thread.started", "thread_id": "t1"}))
-print(json.dumps({"type": "turn.failed", "error": {"message": os.environ["FAKE_ERROR"]}}))
+error = {"message": os.environ["FAKE_ERROR"]}
+if os.environ.get("FAKE_CODEX_CODE"):
+    error["code"] = os.environ["FAKE_CODEX_CODE"]
+print(json.dumps({"type": "turn.failed", "error": error}))
 sys.exit(1)
 '''
 
@@ -288,6 +297,9 @@ class FakeFilament:
         self.status_for_poll = 200
         # Tools answered as a server without them answers: unknown tool.
         self.missing_tools = set()
+        # Reports to the health endpoint, and what it answers.
+        self.healths = []
+        self.health_status = 200
         # Answers for poll_work while another listener holds the lease.
         self.elsewhere = []
         # Wake URL hits answered as from a listener that lost its lease.
@@ -381,6 +393,11 @@ class FakeFilament:
                 if "/oauth/" in self.path:
                     return self.oauth(raw)
                 body = json.loads(raw or b"{}")
+                if self.path == "/mcp/agents/health":
+                    fake.healths.append({"auth": self.headers.get("authorization"), "body": body})
+                    if fake.health_status != 200:
+                        return self._send(fake.health_status, {})
+                    return self._send(200, {"ok": True, "health": {"status": body.get("status")}})
                 if self.headers.get("authorization") != "Bearer fmcp_testtoken":
                     return self._send(401, {})
                 method = body.get("method")
@@ -814,7 +831,7 @@ class WatchTests(unittest.TestCase):
         self.assertIn("Claude Code is out of usage", notes[0])
         self.assertIn("resets 4:20pm", notes[0])
         failure = json.loads(self.run_watch(self.token_env(), "status", "--json").stdout)["last_failure"]
-        self.assertEqual(failure["kind"], "usage")
+        self.assertEqual(failure["kind"], "usage_limit")
         self.assertIn("spend limit", failure["reason"])
         self.assertRegex(failure["at"], r"^\d{4}-\d\d-\d\dT")
 
@@ -827,12 +844,12 @@ class WatchTests(unittest.TestCase):
 
     def test_a_finished_session_clears_the_last_failure(self):
         self.state.mkdir(exist_ok=True)
-        (self.state / "last-failure").write_text('{"t": 1, "kind": "usage", "reason": "x"}')
-        (self.state / "told-usage").write_text("")
+        (self.state / "last-failure").write_text('{"t": 1, "kind": "usage_limit", "reason": "x"}')
+        (self.state / "told-usage_limit").write_text("")
         self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
         self.run_watch(self.token_env())
         self.assertFalse((self.state / "last-failure").exists(), self.log)
-        self.assertFalse((self.state / "told-usage").exists())
+        self.assertFalse((self.state / "told-usage_limit").exists())
 
     def health_reports(self):
         return [c["arguments"] for c in self.server.calls if c["name"] == "report_health"]
@@ -846,6 +863,7 @@ class WatchTests(unittest.TestCase):
         (report,) = self.health_reports()
         self.assertEqual(report["status"], "usage_limit", self.log)
         self.assertEqual(report["reason"].strip(), limit)
+        self.assertEqual(report["provider"], "anthropic")
         # Another run within the ten minutes reports nothing more.
         self.server.batches = [{"result": {"work": [message_item("$e3")], "cursor": "c2"}}]
         self.run_watch({**self.token_env(), "FAKE_ERROR": limit})
@@ -862,13 +880,13 @@ class WatchTests(unittest.TestCase):
 
     def test_a_session_after_a_failure_reports_ok_health(self):
         self.state.mkdir(exist_ok=True)
-        (self.state / "last-failure").write_text('{"t": 1, "kind": "usage", "reason": "x"}')
+        (self.state / "last-failure").write_text('{"t": 1, "kind": "usage_limit", "reason": "x"}')
         (self.state / "health-usage_limit").write_text("")
         self.server.batches = [{"result": {"work": [message_item("$e1"), message_item("$e2", thread="$r")],
                                            "cursor": "c1"}}]
         self.run_watch(self.token_env())
         self.assertEqual(len(self.claude_calls("work")), 2, self.log)
-        self.assertEqual(self.health_reports(), [{"status": "ok"}], self.log)
+        self.assertEqual(self.health_reports(), [{"status": "ok", "provider": "anthropic"}], self.log)
         self.assertFalse((self.state / "health-usage_limit").exists())
 
     def test_a_server_without_report_health_still_runs_the_work(self):
@@ -879,18 +897,92 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, self.log)
         self.assertEqual(len(self.claude_calls("work")), 2, self.log)
         # One attempt; mcp_tool retries an error answer once after a new initialize.
-        self.assertEqual({r["status"] for r in self.health_reports()}, {"usage_limit"})
+        self.assertEqual({r["status"] for r in self.health_reports()}, {"out_of_credits"})
         self.assertLessEqual(len(self.health_reports()), 2)
-        self.assertEqual(self.log.count("couldn't report usage_limit health"), 1, self.log)
+        self.assertEqual(self.log.count("couldn't report out_of_credits health"), 1, self.log)
         self.assertEqual(len(self.principal_notes()), 1, self.log)
-        self.assertEqual(json.loads((self.state / "last-failure").read_text())["kind"], "usage")
+        self.assertEqual(json.loads((self.state / "last-failure").read_text())["kind"], "out_of_credits")
         # The session that finishes later clears the failure all the same.
         self.server.batches = [{"result": {"work": [message_item("$e3")], "cursor": "c2"}}]
         proc = self.run_watch(self.token_env())
         self.assertEqual(proc.returncode, 0, self.log)
-        self.assertEqual(self.health_reports()[-1], {"status": "ok"})
+        self.assertEqual(self.health_reports()[-1], {"status": "ok", "provider": "anthropic"})
         self.assertIn("couldn't report ok health", self.log)
         self.assertFalse((self.state / "last-failure").exists(), self.log)
+
+    def test_no_credit_says_to_add_credit(self):
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch({**self.token_env(), "FAKE_ERROR": "Credit balance is too low · Add funds"})
+        (note,) = self.principal_notes()
+        self.assertIn("Claude Code's account on this computer is out of credit", note)
+        self.assertIn("Credit balance is too low", note)
+        (report,) = self.health_reports()
+        self.assertEqual(report["status"], "out_of_credits", self.log)
+        failure = json.loads(self.run_watch(self.token_env(), "status", "--json").stdout)["last_failure"]
+        self.assertEqual(failure["kind"], "out_of_credits")
+
+    def test_a_session_the_provider_refused_is_reported(self):
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch({**self.token_env(), "FAKE_API_ERROR": "usage_limit_reached"})
+        self.assertEqual(self.health_reports(), [
+            {"status": "usage_limit", "reason": "You've hit your limit", "provider": "anthropic"}], self.log)
+
+    def test_claudes_error_code_wins_over_what_it_said(self):
+        for code, status in [("billing_error", "out_of_credits"), ("authentication_failed", "signed_out"),
+                             ("rate_limit", "usage_limit")]:
+            with self.subTest(code=code):
+                self.assertEqual(self.kind_of(code, "You've hit your limit" if status != "usage_limit"
+                                              else "Not logged in"), status)
+
+    def kind_of(self, code, said):
+        """failure_kind for a Claude Code result with `code` and `said`."""
+        out = self.fake_dir / "kind.out"
+        out.write_text(json.dumps({"type": "result", "is_error": True, "terminal_reason": "api_error",
+                                   "api_error": code, "result": said}) + "\n")
+        return run([BASH, "-c", self.failure_kind_script() + 'failure_kind "$1" "$2"', "-", said, msys(out)],
+                   env=self.env, text=True, timeout=30 * SLOW).stdout.strip()
+
+    def failure_kind_script(self):
+        """Shell that defines the watcher's failure_kind and what it calls."""
+        # The watcher's jq on Windows: without -b it writes \r\n.
+        jq = 'jq() { command jq -b "$@"; }; ' if WINDOWS else ""
+        return jq + (f"eval \"$(sed -n '/^code_status() {{/,/^engine_label() {{/p' '{msys(self.watch)}'"
+                     " | sed '$d')\"; ")
+
+    def test_failure_kind_maps_the_provider_texts(self):
+        cases = {
+            "You've hit your org's monthly spend limit": "usage_limit",
+            "Claude AI usage limit reached|1700000000": "usage_limit",
+            "You've hit your usage limit. Upgrade to Pro": "usage_limit",
+            "Credit balance is too low": "out_of_credits",
+            "You exceeded your current quota, please check your plan and billing details.": "out_of_credits",
+            "Your account is on hold (account_on_hold)": "out_of_credits",
+            "Invalid API key · Please run /login": "signed_out",
+            "OAuth token has expired. Please obtain a new token or refresh your existing token.": "signed_out",
+            "Failed to authenticate. API Error: 401": "signed_out",
+            "API Error: 529 Overloaded": "session_failing",
+        }
+        script = self.failure_kind_script() + 'for said in "$@"; do failure_kind "$said"; done'
+        got = run([BASH, "-c", script, "-", *cases], env=self.env, text=True, timeout=30 * SLOW).stdout.split()
+        self.assertEqual(dict(zip(cases, got)), cases)
+
+    def test_a_codex_turn_failed_code_decides_and_says_openai(self):
+        self.conf.write_text(self.conf.read_text().replace("engine=claude", "engine=codex"))
+        codex = self.fake_dir.parent / "codex"
+        codex.write_text(FAKE_CODEX, newline="\n")
+        codex.chmod(0o755)
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch({**self.token_env(), "FILAMENT_WATCH_CODEX": str(codex),
+                        "FAKE_ERROR": "stream disconnected", "FAKE_CODEX_CODE": "insufficient_quota"})
+        (report,) = self.health_reports()
+        self.assertEqual(report, {"status": "out_of_credits", "reason": "stream disconnected",
+                                  "provider": "openai"}, self.log)
+
+    def test_a_session_that_succeeds_reports_nothing(self):
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch(self.token_env())
+        self.assertEqual(self.health_reports(), [])
+        self.assertEqual(self.server.healths, [])
 
     def test_another_thread_gets_its_own_session(self):
         self.server.batches = [{"result": {"work": [
@@ -942,6 +1034,46 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 3)
         self.assertIn("refused", self.log)
         self.assertFalse((self.state / "lock").exists())
+
+    def wake_with_health(self, polls=1):
+        fetch = self.fake_dir / "fetch"
+        (fetch / "get_wake_url").mkdir(parents=True, exist_ok=True)
+        (fetch / "get_wake_url/1.json").write_text(json.dumps(
+            {"wake_url": f"{self.server.url}/wake", "wake_token": "tok",
+             "health_url": f"{self.server.url}/mcp/agents/health", "health_token": "hlt",
+             "health_auth_header": "Health hlt"}))
+        (fetch / "poll_work").mkdir(exist_ok=True)
+        for i in range(polls):
+            (fetch / f"poll_work/{i + 1}.json").write_text(json.dumps(
+                {"work": [message_item(f"$e{i + 1}")], "cursor": f"c{i + 1}"}))
+        self.server.wakes = [1] * polls
+
+    def test_without_a_token_it_reports_health_with_the_health_token(self):
+        self.wake_with_health()
+        # Non-ASCII, as Claude Code writes it: Windows must not mangle it.
+        said = "You've hit your limit \u00b7 resets 4pm"
+        self.run_watch({**self.env, "FAKE_API_ERROR": "billing_error", "FAKE_API_RESULT": said})
+        (health,) = self.server.healths
+        self.assertEqual(health["auth"], "Health hlt", self.log)
+        self.assertEqual(health["body"], {"status": "out_of_credits", "reason": said, "provider": "anthropic"})
+        # Nothing went to the MCP endpoint: there is no token.
+        self.assertEqual([c for c in self.server.calls if c["name"] == "report_health"], [])
+        # The next session to finish reports ok the same way.
+        self.wake_with_health()
+        self.run_watch(self.env)
+        self.assertEqual([h["body"] for h in self.server.healths][1:],
+                         [{"status": "ok", "provider": "anthropic"}], self.log)
+        self.assertFalse((self.state / "last-failure").exists())
+
+    def test_without_a_token_an_older_server_is_logged_once(self):
+        self.server.health_status = 404
+        self.wake_with_health()
+        proc = self.run_watch({**self.env, "FAKE_API_ERROR": "billing_error"})
+        self.assertEqual(proc.returncode, 0, self.log)
+        self.assertEqual(len(self.claude_calls("work")), 1, self.log)
+        self.assertEqual(len(self.server.healths), 1)
+        self.assertEqual(self.log.count("no health endpoint"), 1, self.log)
+        self.assertEqual(json.loads((self.state / "last-failure").read_text())["kind"], "out_of_credits")
 
     def test_without_a_token_it_waits_on_the_wake_url(self):
         fetch = self.fake_dir / "fetch"

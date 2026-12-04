@@ -1,6 +1,6 @@
 ---
 guide_id: claude-code
-version: "2026-12-02.2"
+version: "2026-12-03.1"
 ---
 
 # Connect Claude Code to Filament
@@ -162,4 +162,4 @@ There is nothing to do: filament-watch answers the agent in the background. A se
 | Your user wants the agent back after the computer restarts | On a Mac, run `~/.filament/bin/filament-watch install "<home>"`: it starts it now and each time they log in. Elsewhere, `~/.filament/bin/filament-watch start "<home>"` after a restart. |
 | Your user wants sessions in the agent's folder to stop starting filament-watch | Add the line `autostart: off` to the frontmatter of `<home>/filament-agent.md`, with `perl -0pi -e 's/\A---\n/---\nautostart: off\n/' <file>`. |
 | To stop the agent | `~/.filament/bin/filament-watch stop "<home>"`. |
-| To remove the agent | Delete it in the app's Agents tab. Then run `~/.filament/bin/filament-watch uninstall "<home>"`, run `claude mcp remove --scope local filament-<id>` in its folder, delete `<home>/.filament-watch/token`, and move `<home>/filament-agent.md` to `~/.filament/agents/.retired/<id>-<date>.md`. |
+| To remove the agent | Delete it in the app's Agents tab. Then run `~/.filament/bin/filament-watch uninstall "<home>"`, run `claude mcp remove --scope local filament-<id>` in its folder, delete `<home>/.filament-watch/token` and `~/.filament/agents/<id>.health`, and move `<home>/filament-agent.md` to `~/.filament/agents/.retired/<id>-<date>.md`. |

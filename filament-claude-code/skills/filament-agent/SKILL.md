@@ -11,7 +11,7 @@ only when they ask.
 
 filament-watch runs the agent in the background. It is the agent's only listener: it waits for work and starts a session for each conversation, and those sessions follow this skill. A session your user opens by hand is not the listener. It starts filament-watch and then only helps your user, as **Who listens** says. Only where filament-watch can't run does a session wait for work itself, as **The loop** says. How the agent responds is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-12-02.2`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-12-03.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -447,6 +447,20 @@ the agent, and never retry.
    turn. It costs no model calls while it waits and keeps you shown as
    online. Never run two waiters at once. The URL reveals only whether you
    have work and expires on its own. Never put it anywhere but that command.
+
+   When the response also has `health_url` and `health_token`, save them
+   before you start the waiter. The plugin's StopFailure hook uses them to
+   tell Filament when an API error ends your turn (a usage limit, out of
+   credit, signed out), and Filament shows it on your Status page. The file
+   is `~/.filament/agents/<id>.health` when the agent has a home, else
+   `~/.filament/agents/<name>.health`. Run this in the shell:
+
+   ```sh
+   (umask 077; printf 'url=%s\ntoken=%s\n' '<health_url>' '<health_token>' > ~/.filament/agents/<id or name>.health)
+   ```
+
+   The token can only report this agent's health. Save it again each time
+   you call `get_wake_url`.
 
    Where there is no `get_wake_url` tool, the server is older. Wait with
    `poll_work` instead: call it with `wait_seconds` 60 and the `cursor` from

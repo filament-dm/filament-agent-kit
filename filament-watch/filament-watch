@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-03.3"
+WATCH_VERSION="2026-12-03.4"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -696,6 +696,9 @@ Call the MCP tool $name on the server $SERVER once, $how" \
 
 WAKE_URL=""
 WAKE_TOKEN=""
+# Where a failed session is reported without a token, from get_wake_url.
+HEALTH_URL=""
+HEALTH_TOKEN=""
 
 # Returns 0 with a wake URL, 2 when the sign-in is refused, 4 when another
 # listener holds this agent's work, 1 otherwise.
@@ -707,6 +710,8 @@ ensure_wake() {
   elsewhere_in "$STATE/.result" && return 4
   WAKE_URL=$(jq -r '.wake_url // empty' "$STATE/.result")
   WAKE_TOKEN=$(jq -r '.wake_token // empty' "$STATE/.result")
+  HEALTH_URL=$(jq -r '.health_url // empty' "$STATE/.result")
+  HEALTH_TOKEN=$(jq -r '.health_token // empty' "$STATE/.result")
   rm -f "$STATE/.result"
   [ -n "$WAKE_URL" ] && [ -n "$WAKE_TOKEN" ] && return 0
   log "get_wake_url gave no URL; this server may be too old for the watcher"
@@ -1046,18 +1051,52 @@ failure_reason() {
       elif .type == "error" then .message
       elif .type == "turn.failed" then .error.message
       else empty end | strings | select(. != "")] | last // empty' "$1" 2>/dev/null | tr '\n' ' ')
-  printf '%s' "$why" | head -c 300
+  printf '%s' "$why" | sed 's/[[:space:]]*$//' | head -c 300
 }
 
-# What kind of failure a reason is: usage (the provider's usage, spend or
-# rate limit, or credit), signin (the CLI isn't signed in) or other.
-failure_kind() {
+# A provider's error code, as Claude Code's result (api_error,
+# terminal_reason) and Codex's turn.failed name it, as a health status.
+code_status() {
   case $(printf '%s' "$1" | tr '[:upper:]' '[:lower:]') in
+    rate_limit | rate_limit_error | usage_limit_reached) echo usage_limit ;;
+    billing_error | insufficient_quota | account_on_hold | credit_balance_too_low) echo out_of_credits ;;
+    authentication_failed | authentication_error | oauth_org_not_allowed | verification_required | \
+      cloud_credential_error | invalid_api_key | invalid_x_api_key) echo signed_out ;;
+  esac
+}
+
+# The error codes a failed session wrote on stdout, one per line.
+run_codes() {
+  jq -r 'objects
+    | if .type == "result" and .is_error == true then [.api_error, .api_error_type, .terminal_reason]
+      elif .type == "turn.failed" then [.error | objects | .code, .type, .codex_error_info]
+      else empty end
+    | .[] | .. | strings' "$1" 2>/dev/null
+}
+
+# A failed session's health status: usage_limit (a usage, spend or rate
+# limit; waiting fixes it), out_of_credits (billing; someone must pay),
+# signed_out (the CLI's own sign-in is gone) or session_failing. A code in
+# the session's output (its second argument) decides; else what it said.
+failure_kind() {
+  local code status
+  if [ -n "${2:-}" ]; then
+    while IFS= read -r code; do
+      status=$(code_status "$code")
+      [ -n "$status" ] && { echo "$status"; return 0; }
+    done < <(run_codes "$2")
+  fi
+  case $(printf '%s' "$1" | tr '[:upper:]' '[:lower:]') in
+    *"credit balance is too low"* | *"out of credit"* | *"exceeded your current quota"* | *billing_error* | \
+      *insufficient_quota* | *account_on_hold* | *credit_balance_too_low*) echo out_of_credits ;;
     *"spend limit"* | *"usage limit"* | *"hit your limit"* | *"hit your org"* | *"-hour limit"* | \
-      *"weekly limit"* | *"credit balance is too low"* | *"out of extra usage"* | *"rate limit"* | \
-      *"rate_limit"* | *"quota"*) echo usage ;;
-    *"not logged in"* | *"/login"* | *"invalid api key"* | *"oauth token has expired"*) echo signin ;;
-    *) echo other ;;
+      *"weekly limit"* | *"out of extra usage"* | *"rate limit"* | *rate_limit* | \
+      *usage_limit_reached* | *"quota"*) echo usage_limit ;;
+    *"not logged in"* | *"/login"* | *"invalid api key"* | *"oauth token has expired"* | \
+      *"failed to authenticate"* | *authentication_failed* | *authentication_error* | \
+      *oauth_org_not_allowed* | *verification_required* | *cloud_credential_error* | \
+      *invalid_api_key* | *invalid_x_api_key*) echo signed_out ;;
+    *) echo session_failing ;;
   esac
 }
 
@@ -1065,53 +1104,82 @@ engine_label() {
   case $ENGINE in claude) echo "Claude Code" ;; codex) echo Codex ;; pi) echo Pi ;; *) echo "$ENGINE" ;; esac
 }
 
-# Tells Filament the agent's health for its Status page: ok, usage_limit,
-# signed_out or session_failing, with the reason. A server without the tool
-# is logged once per kind and never fails anything.
+# The model provider Filament is told about, none for Pi.
+engine_provider() {
+  case $ENGINE in claude) echo anthropic ;; codex) echo openai ;; esac
+}
+
+# Logs a line once per watcher run for each key.
 HEALTH_WARNED=" "
+health_warn() {
+  local key=$1
+  shift
+  case $HEALTH_WARNED in *" $key "*) return 0 ;; esac
+  log "$*"
+  HEALTH_WARNED="$HEALTH_WARNED$key "
+}
+
+# Tells Filament the agent's health for its Status page: ok, usage_limit,
+# out_of_credits, signed_out or session_failing, with the reason and the
+# provider. With a token, by the report_health tool; without one, by POSTing
+# the health URL with the token get_wake_url handed out. Never fails
+# anything: a server without either is logged once.
 report_health() {
-  local status=$1 why=${2:-} args
-  if [ -n "$why" ]; then
-    args=$(jq -nc --arg s "$status" --arg r "$why" '{status: $s, reason: $r}')
-  else
-    args=$(jq -nc --arg s "$status" '{status: $s}')
+  local status=$1 why=${2:-} args code
+  args=$(jq -nc --arg s "$status" --arg r "$why" --arg p "$(engine_provider)" \
+    '{status: $s} + (if $r == "" then {} else {reason: $r} end) + (if $p == "" then {} else {provider: $p} end)')
+  if [ "$TRANSPORT" = token ]; then
+    mcp_tool report_health "$args" 30 >/dev/null 2>&1 ||
+      health_warn "$status" "couldn't report $status health to Filament (an older server, or the network)"
+    return 0
   fi
-  mcp_tool report_health "$args" 30 >/dev/null 2>&1 && return 0
-  case $HEALTH_WARNED in *" $status "*) ;; *)
-    log "couldn't report $status health to Filament (an older server, or the network)"
-    HEALTH_WARNED="$HEALTH_WARNED$status "
+  if [ -z "$HEALTH_URL" ] || [ -z "$HEALTH_TOKEN" ]; then
+    health_warn no-url "get_wake_url gave no health URL (an older server), so health isn't reported"
+    return 0
+  fi
+  # From a file, as mcp_post sends: Windows keeps non-ASCII text that way.
+  printf '%s' "$args" > "$STATE/.health-request"
+  code=$(printf 'header = "Authorization: Health %s"\n' "$HEALTH_TOKEN" |
+    curl -sS -K - -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' \
+      --data-binary "@$(native_path "$STATE/.health-request")" "$HEALTH_URL" 2>/dev/null)
+  rm -f "$STATE/.health-request"
+  case $code in
+    2??) ;;
+    404) health_warn 404 "Filament has no health endpoint (an older server), so health isn't reported" ;;
+    *) health_warn "$status" "couldn't report $status health to Filament (HTTP ${code:-000})" ;;
   esac
   return 0
 }
 
-# Records a failed session for `status` (the desktop app shows it) and tells
-# the principal why. A limit or a lost sign-in fails every message, so those
-# are told once an hour; the record stays until a session finishes.
+# Records a failed session for `status` (the desktop app shows it), reports
+# it to Filament and tells the principal why. A limit, no credit or a lost
+# sign-in fails every message, so those are told once an hour; the record
+# stays until a session finishes.
 failure_note() {
-  local key=$1 rc=$2 why=$3 kind body engine health
-  kind=$(failure_kind "$why")
+  local key=$1 rc=$2 why=$3 out=${4:-} kind body engine
+  kind=$(failure_kind "$why" "$out")
   engine=$(engine_label)
   jq -nc --argjson t "$(now)" --arg kind "$kind" --arg reason "$why" --argjson rc "$(jnum "$rc")" \
     --arg engine "$ENGINE" '{t: $t, kind: $kind, reason: $reason, exit: $rc, engine: $engine}' \
     > "$STATE/last-failure" 2>/dev/null
-  [ "$TRANSPORT" = token ] || return 0
-  case $kind in usage) health=usage_limit ;; signin) health=signed_out ;; *) health=session_failing ;; esac
   # Each status at most once in 10 minutes, whatever the principal was told.
-  if [ -z "$(find "$STATE/health-$health" -mmin -10 2>/dev/null)" ]; then
-    touch "$STATE/health-$health"
-    report_health "$health" "$why"
+  if [ -z "$(find "$STATE/health-$kind" -mmin -10 2>/dev/null)" ]; then
+    touch "$STATE/health-$kind"
+    report_health "$kind" "$why"
   fi
-  if [ "$kind" != other ] && [ -n "$(find "$STATE/told-$kind" -mmin -60 2>/dev/null)" ]; then
+  [ "$TRANSPORT" = token ] || return 0
+  if [ "$kind" != session_failing ] && [ -n "$(find "$STATE/told-$kind" -mmin -60 2>/dev/null)" ]; then
     log "already told the principal about this $kind failure in the last hour"
     return 0
   fi
   case $kind in
-    usage) body="filament-watch: $engine is out of usage on this computer, so I can't answer for now. It said: ${why:-nothing}. Send your message again once the limit resets." ;;
-    signin) body="filament-watch: $engine on this computer isn't signed in, so I can't answer. It said: ${why:-nothing}. Sign it in again, then send your message again." ;;
+    usage_limit) body="filament-watch: $engine is out of usage on this computer, so I can't answer for now. It said: ${why:-nothing}. Send your message again once the limit resets." ;;
+    out_of_credits) body="filament-watch: $engine's account on this computer is out of credit, so I can't answer. It said: ${why:-nothing}. Add credit to the account, then send your message again." ;;
+    signed_out) body="filament-watch: $engine on this computer isn't signed in, so I can't answer. It said: ${why:-nothing}. Sign it in again, then send your message again." ;;
     *) body="filament-watch: a session for some of your work failed (exit $rc${why:+: $why}). It will run again with the next message there." ;;
   esac
   if mcp_tool message_principal "$(jq -nc --arg b "$body" '{markdown_body: $b}')" 30 >/dev/null 2>&1; then
-    [ "$kind" = other ] || touch "$STATE/told-$kind"
+    [ "$kind" = session_failing ] || touch "$STATE/told-$kind"
   else
     log "couldn't tell the principal about the failure"
   fi
@@ -1141,16 +1209,14 @@ finish_run() {
       fi
       if [ "$rc" = 0 ] && [ "$is_error" != true ]; then
         log "session for $key finished"
-        if [ -f "$STATE/last-failure" ] && [ "$TRANSPORT" = token ]; then
-          report_health ok
-        fi
+        [ -f "$STATE/last-failure" ] && report_health ok
         rm -f "$STATE/last-failure" "$STATE"/told-* "$STATE"/health-*
       else
         why=$(failure_reason "$base.out" "$base.err")
         log "session for $key failed (exit $rc): $why"
         # A session that failed starts fresh next time.
         tset "$STATE/tasks/$h" "session_$mode" ""
-        failure_note "$key" "$rc" "$why"
+        failure_note "$key" "$rc" "$why" "$base.out"
       fi
       audit "$(jq -nc --arg key "$key" --argjson rc "$rc" --argjson t "$t" --argjson cost "${cost:-null}" \
         --arg err "$is_error" '{t: $t, event: "session_end", key: $key, rc: $rc, error: ($err == "true"), cost_usd: $cost}')"
