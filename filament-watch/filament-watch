@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-03.1"
+WATCH_VERSION="2026-12-03.2"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -1061,17 +1061,42 @@ engine_label() {
   case $ENGINE in claude) echo "Claude Code" ;; codex) echo Codex ;; pi) echo Pi ;; *) echo "$ENGINE" ;; esac
 }
 
+# Tells Filament the agent's health for its Status page: ok, usage_limit,
+# signed_out or session_failing, with the reason. A server without the tool
+# is logged once per kind and never fails anything.
+HEALTH_WARNED=" "
+report_health() {
+  local status=$1 why=${2:-} args
+  if [ -n "$why" ]; then
+    args=$(jq -nc --arg s "$status" --arg r "$why" '{status: $s, reason: $r}')
+  else
+    args=$(jq -nc --arg s "$status" '{status: $s}')
+  fi
+  mcp_tool report_health "$args" 30 >/dev/null 2>&1 && return 0
+  case $HEALTH_WARNED in *" $status "*) ;; *)
+    log "couldn't report $status health to Filament (an older server, or the network)"
+    HEALTH_WARNED="$HEALTH_WARNED$status "
+  esac
+  return 0
+}
+
 # Records a failed session for `status` (the desktop app shows it) and tells
 # the principal why. A limit or a lost sign-in fails every message, so those
 # are told once an hour; the record stays until a session finishes.
 failure_note() {
-  local key=$1 rc=$2 why=$3 kind body engine
+  local key=$1 rc=$2 why=$3 kind body engine health
   kind=$(failure_kind "$why")
   engine=$(engine_label)
   jq -nc --argjson t "$(now)" --arg kind "$kind" --arg reason "$why" --argjson rc "$(jnum "$rc")" \
     --arg engine "$ENGINE" '{t: $t, kind: $kind, reason: $reason, exit: $rc, engine: $engine}' \
     > "$STATE/last-failure" 2>/dev/null
   [ "$TRANSPORT" = token ] || return 0
+  case $kind in usage) health=usage_limit ;; signin) health=signed_out ;; *) health=session_failing ;; esac
+  # Each status at most once in 10 minutes, whatever the principal was told.
+  if [ -z "$(find "$STATE/health-$health" -mmin -10 2>/dev/null)" ]; then
+    touch "$STATE/health-$health"
+    report_health "$health" "$why"
+  fi
   if [ "$kind" != other ] && [ -n "$(find "$STATE/told-$kind" -mmin -60 2>/dev/null)" ]; then
     log "already told the principal about this $kind failure in the last hour"
     return 0
@@ -1112,7 +1137,10 @@ finish_run() {
       fi
       if [ "$rc" = 0 ] && [ "$is_error" != true ]; then
         log "session for $key finished"
-        rm -f "$STATE/last-failure" "$STATE"/told-*
+        if [ -f "$STATE/last-failure" ] && [ "$TRANSPORT" = token ]; then
+          report_health ok
+        fi
+        rm -f "$STATE/last-failure" "$STATE"/told-* "$STATE"/health-*
       else
         why=$(failure_reason "$base.out" "$base.err")
         log "session for $key failed (exit $rc): $why"

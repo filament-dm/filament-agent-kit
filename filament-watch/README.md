@@ -298,6 +298,12 @@ where `kind` is `usage` (the provider's usage, spend or rate limit),
 `signin` (its CLI isn't signed in) or `other`. Times are UTC ISO 8601. Missing values are
 `null`.
 
+With a token, a failed session is also reported to Filament with the
+`report_health` tool, so the agent's Status page in Filament shows it:
+`usage_limit`, `signed_out` or `session_failing` with the engine's reason, each
+at most once in 10 minutes. The first session to finish after a failure
+reports `ok`. A server without the tool is logged once and changes nothing.
+
 ## Files
 
 In the agent's home:

@@ -286,6 +286,8 @@ class FakeFilament:
         self.wake_requests = 0
         self.calls = []
         self.status_for_poll = 200
+        # Tools answered as a server without them answers: unknown tool.
+        self.missing_tools = set()
         # Answers for poll_work while another listener holds the lease.
         self.elsewhere = []
         # Wake URL hits answered as from a listener that lost its lease.
@@ -399,6 +401,9 @@ class FakeFilament:
                                   "hint": "Another listener is answering this agent's pushed work."}
                     else:
                         result = fake.next_batch(params["arguments"].get("cursor"))
+                elif params["name"] in fake.missing_tools:
+                    return self._send(200, {"jsonrpc": "2.0", "id": body["id"], "error": {
+                        "code": -32602, "message": f"Unknown tool: {params['name']}"}})
                 else:
                     result = {"ok": True}
                 self._send(200, {"jsonrpc": "2.0", "id": body["id"], "result": {
@@ -828,6 +833,64 @@ class WatchTests(unittest.TestCase):
         self.run_watch(self.token_env())
         self.assertFalse((self.state / "last-failure").exists(), self.log)
         self.assertFalse((self.state / "told-usage").exists())
+
+    def health_reports(self):
+        return [c["arguments"] for c in self.server.calls if c["name"] == "report_health"]
+
+    def test_a_usage_limit_reports_health_once_in_ten_minutes(self):
+        limit = "You've hit your org's monthly spend limit · your 5-hour limit resets 4:20pm"
+        self.server.batches = [{"result": {"work": [
+            message_item("$e1"), message_item("$e2", thread="$root")], "cursor": "c1"}}]
+        self.run_watch({**self.token_env(), "FAKE_ERROR": limit})
+        self.assertEqual(len(self.claude_calls("work")), 2, self.log)
+        (report,) = self.health_reports()
+        self.assertEqual(report["status"], "usage_limit", self.log)
+        self.assertEqual(report["reason"].strip(), limit)
+        # Another run within the ten minutes reports nothing more.
+        self.server.batches = [{"result": {"work": [message_item("$e3")], "cursor": "c2"}}]
+        self.run_watch({**self.token_env(), "FAKE_ERROR": limit})
+        self.assertEqual(len(self.claude_calls("work")), 3, self.log)
+        self.assertEqual(len(self.health_reports()), 1, self.health_reports())
+
+    def test_health_maps_signed_out_and_other_failures(self):
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch({**self.token_env(), "FAKE_ERROR": "Not logged in · Please run /login"})
+        self.server.batches = [{"result": {"work": [message_item("$e2")], "cursor": "c2"}}]
+        self.run_watch({**self.token_env(), "FAKE_ERROR": "something broke"})
+        self.assertEqual([r["status"] for r in self.health_reports()], ["signed_out", "session_failing"],
+                         self.log)
+
+    def test_a_session_after_a_failure_reports_ok_health(self):
+        self.state.mkdir(exist_ok=True)
+        (self.state / "last-failure").write_text('{"t": 1, "kind": "usage", "reason": "x"}')
+        (self.state / "health-usage_limit").write_text("")
+        self.server.batches = [{"result": {"work": [message_item("$e1"), message_item("$e2", thread="$r")],
+                                           "cursor": "c1"}}]
+        self.run_watch(self.token_env())
+        self.assertEqual(len(self.claude_calls("work")), 2, self.log)
+        self.assertEqual(self.health_reports(), [{"status": "ok"}], self.log)
+        self.assertFalse((self.state / "health-usage_limit").exists())
+
+    def test_a_server_without_report_health_still_runs_the_work(self):
+        self.server.missing_tools = {"report_health"}
+        self.server.batches = [{"result": {"work": [
+            message_item("$e1"), message_item("$e2", thread="$root")], "cursor": "c1"}}]
+        proc = self.run_watch({**self.token_env(), "FAKE_ERROR": "Credit balance is too low"})
+        self.assertEqual(proc.returncode, 0, self.log)
+        self.assertEqual(len(self.claude_calls("work")), 2, self.log)
+        # One attempt; mcp_tool retries an error answer once after a new initialize.
+        self.assertEqual({r["status"] for r in self.health_reports()}, {"usage_limit"})
+        self.assertLessEqual(len(self.health_reports()), 2)
+        self.assertEqual(self.log.count("couldn't report usage_limit health"), 1, self.log)
+        self.assertEqual(len(self.principal_notes()), 1, self.log)
+        self.assertEqual(json.loads((self.state / "last-failure").read_text())["kind"], "usage")
+        # The session that finishes later clears the failure all the same.
+        self.server.batches = [{"result": {"work": [message_item("$e3")], "cursor": "c2"}}]
+        proc = self.run_watch(self.token_env())
+        self.assertEqual(proc.returncode, 0, self.log)
+        self.assertEqual(self.health_reports()[-1], {"status": "ok"})
+        self.assertIn("couldn't report ok health", self.log)
+        self.assertFalse((self.state / "last-failure").exists(), self.log)
 
     def test_another_thread_gets_its_own_session(self):
         self.server.batches = [{"result": {"work": [
