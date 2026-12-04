@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-03.2"
+WATCH_VERSION="2026-12-03.3"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -578,10 +578,14 @@ mcp_post() {
   local body=$1 wait=$2 resp
   local sid_args=()
   [ -n "$MCP_SID" ] && sid_args=(-H "mcp-session-id: $MCP_SID")
+  # From a file: on Windows a native curl reads its arguments in the ANSI
+  # code page, so non-ASCII text in an argument reaches Filament mangled.
+  printf '%s' "$body" > "$STATE/.mcp-request"
   resp=$(printf 'header = "authorization: Bearer %s"\n' "$FILAMENT_AGENT_TOKEN" |
     curl -sS -K - -m "$wait" -D "$STATE/.mcp-headers" -o "$STATE/.mcp-body" -w '%{http_code}' \
       -X POST -H 'content-type: application/json' -H 'accept: application/json' \
-      ${sid_args[@]+"${sid_args[@]}"} --data-binary "$body" "$FILAMENT_SERVER_URL" 2>/dev/null)
+      ${sid_args[@]+"${sid_args[@]}"} --data-binary "@$(native_path "$STATE/.mcp-request")" \
+      "$FILAMENT_SERVER_URL" 2>/dev/null)
   HTTP_CODE=${resp:-000}
 }
 
