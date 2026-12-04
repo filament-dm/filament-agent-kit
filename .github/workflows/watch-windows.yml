@@ -1,0 +1,38 @@
+name: filament-watch on Windows
+
+# The desktop app runs filament-watch under Git Bash on Windows; this runs
+# its tests there the same way. tests/test_watch.py skips what Windows never
+# runs (login items, a detached supervisor, moving older agents).
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - filament-watch/**
+      - tests/test_watch.py
+      - .github/workflows/watch-windows.yml
+
+permissions:
+  contents: read
+
+jobs:
+  watch-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - name: jq
+        shell: bash
+        run: command -v jq || choco install jq -y --no-progress
+      - name: Watcher tests under Git Bash
+        shell: bash
+        env:
+          FILAMENT_WATCH_TEST_BASH: C:\Program Files\Git\bin\bash.exe
+          PYTHONUTF8: '1'
+        run: |
+          export PATH="/c/ProgramData/chocolatey/bin:$PATH"
+          python -m unittest tests.test_watch -v

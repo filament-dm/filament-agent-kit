@@ -333,3 +333,10 @@ settings).
 `tests/test_watch.py` runs the script against a fake Filament server and a
 fake `claude`. Set `FILAMENT_WATCH_TEST_BASH=/bin/bash` on a Mac to run it
 under bash 3.2.
+
+On Windows it runs under Git Bash, as the desktop app runs the watcher, with
+Git's `bash.exe` in `FILAMENT_WATCH_TEST_BASH`, jq on PATH and
+`PYTHONUTF8=1`; the `watch-windows` workflow does this on every pull request
+that touches the watcher. It skips what the app never runs on Windows: login
+items, `start`, `stop` and `status`, the detached supervisor, and moving
+older agents. There the app runs `filament-watch run` itself.
