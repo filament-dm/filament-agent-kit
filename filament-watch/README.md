@@ -291,9 +291,30 @@ script's), `listener_id`, `refused` (when Filament refused the agent),
 `starts_at_login`, `desktop_app`, `log`, `log_tail` (its last 10 lines),
 `state` (`running`, `restarting` between a watcher's runs, `refused` or
 `stopped`), `transport` (`token`, `wake` or `pi`, while it runs),
-`started_at` (when the running watcher started), `supervisor_started_at` and
-`script_version` (this script's). Times are UTC ISO 8601. Missing values are
-`null`.
+`started_at` (when the running watcher started), `supervisor_started_at`,
+`script_version` (this script's) and `last_failure`: the newest failed
+session's `{t, at, kind, reason, exit, engine}` until a session finishes,
+where `kind` is the health status below. Times are UTC ISO 8601. Missing
+values are `null`.
+
+A failed session is also reported to Filament, so the agent's Status page
+there shows it, each status at most once in 10 minutes:
+
+| Status | When |
+| --- | --- |
+| `usage_limit` | the provider's usage, spend or rate limit; waiting fixes it |
+| `out_of_credits` | billing or credit; someone must pay |
+| `signed_out` | the engine's own sign-in is gone |
+| `session_failing` | any other failure |
+
+The error code in the session's output decides (Claude Code's result
+`api_error` or `terminal_reason`, Codex's `turn.failed` code), else what the
+engine said. The report carries the engine's reason and its `provider`
+(`anthropic` for Claude Code, `openai` for Codex, none for Pi). With a token
+it goes by the `report_health` tool; without one, it POSTs the `health_url`
+from `get_wake_url` with `Authorization: Health <health_token>`. The first
+session to finish after a failure reports `ok`. A server without either is
+logged once and changes nothing.
 
 ## Files
 
@@ -312,14 +333,16 @@ In the agent's home:
 | `.filament-watch/queue/`, `runs/` | work waiting for its conversation, and running sessions |
 
 `.filament-watch/` ignores itself in git. Nothing there holds a credential:
-in wake mode the wake token stays in the watcher's memory. The agent's
+in wake mode the wake and health tokens stay in the watcher's memory. The agent's
 sign-in stays where its engine keeps it (Claude Code's or Codex's own
 settings).
 
 ## Not yet
 
 - Without a token it can't write in Filament itself, so a failed session is
-  only logged; with one, it tells the owner in their backchannel.
+  only logged and reported as health; with one, it also tells the owner in
+  their backchannel: what the engine said, and for a usage limit, no credit
+  or a lost sign-in only once an hour.
 - Steering into Codex needs Codex's app-server for `codex queue`.
 - Codex sessions use the agent's server as Codex's config registers it (the
   desktop app and the connect skill both register it there).

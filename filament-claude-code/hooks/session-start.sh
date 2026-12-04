@@ -7,42 +7,10 @@
 # An agent file with `autostart: off` in its frontmatter is skipped, for a
 # folder its owner also works in.
 
-agents="$HOME/.filament/agents"
+. "${0%/*}/agent-file.sh"
+
 canonical="$HOME/.filament/bin/filament-watch"
 watch_url="https://filament.dm/agents/filament-watch"
-here=$(pwd -P 2>/dev/null || pwd)
-
-# The value of a frontmatter key, without surrounding quotes.
-field() {
-  awk -v key="$2" '
-    NR == 1 && /^---$/ { inside = 1; next }
-    inside && /^---$/ { exit }
-    inside && index($0, key ":") == 1 {
-      value = substr($0, length(key) + 2)
-      sub(/^[ \t]+/, "", value); sub(/[ \t]+$/, "", value)
-      if (value ~ /^".*"$/ || value ~ /^'\''.*'\''$/) value = substr(value, 2, length(value) - 2)
-      print value
-      exit
-    }' "$1"
-}
-
-same_dir() {
-  [ -n "$1" ] && [ -d "$1" ] && [ "$(cd "$1" 2>/dev/null && pwd -P)" = "$here" ]
-}
-
-# This folder's agent file: the home's own, a home's whose dir: is this
-# folder, then an older ~/.filament/agents/<name>.md.
-agent_file() {
-  if [ -f "$here/filament-agent.md" ]; then
-    echo "$here/filament-agent.md"
-    return 0
-  fi
-  for f in "$agents"/*/filament-agent.md "$agents"/*.md; do
-    [ -f "$f" ] || continue
-    same_dir "$(field "$f" dir)" && { echo "$f"; return 0; }
-  done
-  return 1
-}
 
 # The canonical watcher. When it is missing, a full copy in the folder
 # installs it on `start`; failing that, the published one is fetched.
