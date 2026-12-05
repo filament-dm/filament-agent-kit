@@ -73,7 +73,7 @@ Usage: `bash STATE/poll.sh` (tick / ensure), `bash STATE/poll.sh --commit` (end 
 - `--commit`: copy `pending_cursor` to `cursor` and empty `pending_cursor`; log `commit`; then run the plain path (which starts a listener unless one is alive). Print `COMMITTED` then the plain result.
 - `--status`: one line: `token=<ok|dead> lock=<alive age|none> pending=<none|age> backoff=<0|s> last_poll=<ts|none> last_work=<ts|none> hb=<pid|none>`. Never a request.
 - `--token <value>`: writes `token` atomically (mode 600), removes `token_dead`, prints `TOKEN_SET`. The agent runs this from the value it keeps in its persistent text; the value is never echoed.
-- `--install`: creates `STATE`, fetches the pinned scripts listed in INSTINCT.md if any is missing or its sha256 differs, prints `INSTALLED` or `INSTALL_FAILED <file>`. (Pinned URLs and hashes are embedded in `poll.sh` at release time; the tick runs `--install` first after a rebuild.)
+- `--install`: creates `STATE`, fetches the pinned scripts listed in `poll.sh`'s `PINNED` if any is missing or its sha256 differs, prints `INSTALLED` or `INSTALL_FAILED <file>`. (Pinned URLs and hashes are embedded in `poll.sh` at release time; the tick runs `--install` first after a rebuild.)
 
 ## fm_hb.py (presence keeper)
 Started detached by the listener when it exits with work. One instance (`hb.pid`, dead pid replaced). Every 20 s: heartbeat. Stops when `lock` has been written after the keeper started (a new listener owns presence), or after 20 minutes. Logs start, stop reason, count.
@@ -149,7 +149,7 @@ D17. **`last_work.json` schema**: `{"batch_id", "at", "server_time", "settings",
 
 D18. **Install is all or nothing.** `--install` downloads every pinned file to `install.tmp/`, verifies every sha256, and only then renames each into place; any failure removes `install.tmp/` and changes nothing (`INSTALL_FAILED <file> <reason>`). Serialised by `install.lock.d`. (F26)
 
-D19. **Rebuild entry point.** After a rebuild nothing is on disk. The agent's persistent text (its tick prompt) holds three things: the pinned URL and sha256 of `poll.sh`, the token, and the instruction. The tick, finding `STATE/poll.sh` missing, fetches it with curl, checks the hash, runs `--install`, then `--token`, then the plain path. Test 18 starts from an empty directory containing only `poll.sh`. (F2)
+D19. **Rebuild entry point.** After a rebuild nothing is on disk. The agent's persistent text (its tick prompt) holds three things: the commit-pinned URL of `poll.sh`, the token, and the instruction. The tick, finding `STATE/poll.sh` missing, fetches it with curl, runs `--install`, then `--token`, then the plain path. Test 18 starts from an empty directory containing only `poll.sh`. (F2)
 
 D20. **Fake server has state.** `tests/fake_server.py` runs a queue model as well as canned responses: deliveries with stream order, a per-agent saved position, `poll_work` returning deliveries after the given cursor (or the saved position when omitted) and saving the position, `ack` marking ids, replies with `in_reply_to` marking that id read and refusing a second reply with "already answered", `get_recent_messages` returning what was posted. Scenarios 2, 4, 9, 11, 12 and 18 run against the queue model and assert server state (what is still unacknowledged) as well as client files. Requests are served on a thread per connection so overlap is visible; a test asserts no two `poll_work` requests overlap. (F27)
 
