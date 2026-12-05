@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-04.1"
+WATCH_VERSION="2026-12-05.1"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -49,6 +49,11 @@ AGENTS_DIR=${FILAMENT_AGENTS_DIR:-$USER_HOME/.filament/agents}
 CANONICAL="$USER_HOME/.filament/bin/filament-watch"
 # The marker a session's steering message starts with (see event_text).
 STEER_MARK="STEERING from filament-watch"
+# A run that ends signals the watcher (run_bg), which then gives up a waiting
+# poll so the loop can finish the run and start what waited on it. Set before
+# anything starts a run: USR1's default would end the watcher.
+WOKEN=""
+trap 'WOKEN=1' USR1
 
 die() { printf 'filament-watch: %s\n' "$*" >&2; exit 1; }
 # In a terminal, the log also goes to .filament-watch/log, as `start`'s does.
@@ -231,7 +236,7 @@ load_agent() {
   case $NAME in .* | *[!A-Za-z0-9._-]*) die "agent in $CONF isn't a name: $NAME" ;; esac
   case $SERVER in '' | *[!A-Za-z0-9_-]*) die "server in $CONF isn't a server name: $SERVER" ;; esac
   [ "$CMD" = status ] && return 0
-  mkdir -p "$STATE/tasks" "$STATE/runs" "$STATE/queue" "$STATE/items" || die "can't write $STATE"
+  mkdir -p "$STATE/tasks" "$STATE/runs" "$STATE/queue" "$STATE/items" "$STATE/steer" || die "can't write $STATE"
   chmod 700 "$STATE" 2>/dev/null
   [ -f "$STATE/.gitignore" ] || printf '*\n' > "$STATE/.gitignore"
 }
@@ -573,20 +578,42 @@ TOKEN_FROM=""
 MCP_READY=0
 HTTP_CODE=""
 
+# Waits for a background curl, $1. With $2 set, a run that ended meanwhile
+# (WOKEN) ends the wait early and stops the curl: returns 1.
+await_curl() {
+  local pid=$1 abort=${2:-}
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ -n "$abort" ] && [ -n "$WOKEN" ]; then
+      kill "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null
+      return 1
+    fi
+    wait "$pid" 2>/dev/null
+  done
+  return 0
+}
+
 # POSTs a JSON-RPC body; sets HTTP_CODE and leaves the body in $STATE/.mcp-body.
+# With $3 set, a run that ends gives up the request (HTTP_CODE=woken).
 mcp_post() {
-  local body=$1 wait=$2 resp
+  local body=$1 wait=$2 abort=${3:-} pid
   local sid_args=()
   [ -n "$MCP_SID" ] && sid_args=(-H "mcp-session-id: $MCP_SID")
+  if [ -n "$abort" ] && [ -n "$WOKEN" ]; then HTTP_CODE=woken; return; fi
+  rm -f "$STATE/.mcp-code"
   # From a file: on Windows a native curl reads its arguments in the ANSI
   # code page, so non-ASCII text in an argument reaches Filament mangled.
   printf '%s' "$body" > "$STATE/.mcp-request"
-  resp=$(printf 'header = "authorization: Bearer %s"\n' "$FILAMENT_AGENT_TOKEN" |
+  # In the background, so the USR1 trap runs while it waits.
+  printf 'header = "authorization: Bearer %s"\n' "$FILAMENT_AGENT_TOKEN" |
     curl -sS -K - -m "$wait" -D "$STATE/.mcp-headers" -o "$STATE/.mcp-body" -w '%{http_code}' \
       -X POST -H 'content-type: application/json' -H 'accept: application/json' \
       ${sid_args[@]+"${sid_args[@]}"} --data-binary "@$(native_path "$STATE/.mcp-request")" \
-      "$FILAMENT_SERVER_URL" 2>/dev/null)
-  HTTP_CODE=${resp:-000}
+      "$FILAMENT_SERVER_URL" > "$STATE/.mcp-code" 2>/dev/null &
+  pid=$!
+  await_curl "$pid" "$abort" || { HTTP_CODE=woken; return; }
+  HTTP_CODE=$(cat "$STATE/.mcp-code" 2>/dev/null)
+  HTTP_CODE=${HTTP_CODE:-000}
 }
 
 mcp_init() {
@@ -615,9 +642,11 @@ mcp_tool() {
       mcp_init || { [ "$HTTP_CODE" = 401 ] || [ "$HTTP_CODE" = 403 ] && return 2; return 1; }
     fi
     mcp_post "$(jq -nc --arg name "$name" --argjson args "$args" \
-      '{jsonrpc: "2.0", id: 2, method: "tools/call", params: {name: $name, arguments: $args}}')" "$wait"
+      '{jsonrpc: "2.0", id: 2, method: "tools/call", params: {name: $name, arguments: $args}}')" "$wait" \
+      "${POLL_ABORTABLE:-}"
     case $HTTP_CODE in
       200) ;;
+      woken) return 5 ;;
       401 | 403) return 2 ;;
       400 | 404) MCP_READY=0; continue ;;
       *) return 1 ;;
@@ -718,26 +747,33 @@ ensure_wake() {
   return 1
 }
 
-# Waits on the wake URL. Prints the pending count, or EXPIRED, REFUSED,
-# FORBIDDEN, ELSEWHERE (its body left in $STATE/.result) or ERROR.
+# Waits on the wake URL. Sets WAKE_RESULT: the pending count, WOKEN when a run
+# that ended cut the wait short, or EXPIRED, REFUSED, FORBIDDEN, ELSEWHERE (its
+# body left in $STATE/.result) or ERROR.
 wake_wait() {
-  local resp code body
-  resp=$(printf 'header = "Authorization: Wake %s"\n' "$WAKE_TOKEN" |
-    curl -sS -K - -m $(($1 + 20)) -w '\n%{http_code}' "$WAKE_URL?wait=$1" 2>/dev/null)
+  local resp code body pid
+  WAKE_RESULT=WOKEN
+  [ -n "$WOKEN" ] && return
+  rm -f "$STATE/.wake"
+  printf 'header = "Authorization: Wake %s"\n' "$WAKE_TOKEN" |
+    curl -sS -K - -m $(($1 + 20)) -w '\n%{http_code}' "$WAKE_URL?wait=$1" > "$STATE/.wake" 2>/dev/null &
+  pid=$!
+  await_curl "$pid" 1 || return
+  resp=$(cat "$STATE/.wake" 2>/dev/null)
   code=${resp##*$'\n'}
   body=${resp%$'\n'*}
   # This listener lost the lease: any refusal that says so, whatever its status.
   if [ "$code" != 200 ] && { [ "$code" = 409 ] || printf '%s' "$body" | grep -qi listening_elsewhere; }; then
     printf '%s\n' "$body" > "$STATE/.result"
-    echo ELSEWHERE
+    WAKE_RESULT=ELSEWHERE
     return
   fi
   case $code in
-    200) printf '%s' "$body" | jq -r '.pending // 0' 2>/dev/null || echo ERROR ;;
-    401) echo EXPIRED ;;
-    410) echo REFUSED ;;
-    403) echo FORBIDDEN ;;
-    *) echo ERROR ;;
+    200) WAKE_RESULT=$(printf '%s' "$body" | jq -r '.pending // 0' 2>/dev/null || echo ERROR) ;;
+    401) WAKE_RESULT=EXPIRED ;;
+    410) WAKE_RESULT=REFUSED ;;
+    403) WAKE_RESULT=FORBIDDEN ;;
+    *) WAKE_RESULT=ERROR ;;
   esac
 }
 
@@ -746,7 +782,7 @@ wake_wait() {
 # Leaves poll_work's answer in $STATE/.result.
 # Returns 0 with work to read, 1 when there is none, 2 when this agent may not
 # wait for work any more, 3 on a failure worth retrying, 4 when another
-# listener holds this agent's work.
+# listener holds this agent's work, 5 when a run that ended cut the wait short.
 poll_args() {
   jq -nc --arg c "$CURSOR" --argjson w "$1" --arg l "$LISTENER_ID" \
     '{wait_seconds: $w, max_items: 10, listener_id: $l} + (if $c == "" then {} else {cursor: $c} end)'
@@ -755,9 +791,13 @@ poll_args() {
 fetch_work() {
   local wait=$1 pending rc
   if [ "$TRANSPORT" = token ]; then
-    # The poll itself waits, up to `wait` seconds.
-    mcp_tool poll_work "$(poll_args "$wait")" $((wait + 30))
+    # The poll itself waits, up to `wait` seconds. A run that ends gives it up
+    # (rc 5): the work it may have been handed stays on the server, behind the
+    # cursor this poll sent, so the next poll gets it. Never the very first
+    # poll, which sends no cursor.
+    POLL_ABORTABLE=${CURSOR:+1} mcp_tool poll_work "$(poll_args "$wait")" $((wait + 30))
     rc=$?
+    [ $rc = 5 ] && return 5
     [ $rc = 2 ] && return 2
     [ $rc = 0 ] || return 3
     elsewhere_in "$STATE/.result" && return 4
@@ -768,8 +808,10 @@ fetch_work() {
   [ $rc = 2 ] && return 2
   [ $rc = 4 ] && return 4
   [ $rc = 0 ] || return 3
-  pending=$(wake_wait "$wait")
+  wake_wait "$wait"
+  pending=$WAKE_RESULT
   case $pending in
+    WOKEN) return 5 ;;
     EXPIRED) WAKE_TOKEN=""; return 1 ;;
     ELSEWHERE) WAKE_TOKEN=""; return 4 ;;
     REFUSED | FORBIDDEN) log "the wake URL answered $pending"; return 2 ;;
@@ -848,13 +890,15 @@ run_bg() {
   printf '%s\n' "$mode" > "$base.mode"
   now > "$base.started"
   (
-    cd "$AGENT_DIR" || { echo 1 > "$base.rc.new"; mv "$base.rc.new" "$base.rc"; exit 1; }
+    cd "$AGENT_DIR" || { echo 1 > "$base.rc.new"; mv "$base.rc.new" "$base.rc"; kill -USR1 $$ 2>/dev/null; exit 1; }
     "$@" < /dev/null > "$base.out" 2> "$base.err" &
     echo $! > "$base.pid"
     wait $!
     # In one step: a result seen before it is written reads as a failure.
     echo $? > "$base.rc.new"
     mv "$base.rc.new" "$base.rc"
+    # $$ is the watcher's pid even here: wakes it to finish this run now.
+    kill -USR1 $$ 2>/dev/null
   ) &
   echo $! > "$base.spid"
 }
@@ -1022,24 +1066,71 @@ $prompt"; }
     --argjson t "$t" '{t: $t, event: "session", key: $key, mode: $mode, fresh: ($fresh == "yes"), items: $n}')"
 }
 
+# Claude's steer, run as the dispatcher: up to three tries while the primary,
+# $1, still runs. Prints DELIVERED once one gets through.
+steer_claude() {
+  local primary=$1 tries=0 out
+  shift
+  while [ $tries -lt 3 ]; do
+    tries=$((tries + 1))
+    out=$("$@")
+    printf '%s\n' "$out"
+    case $out in *DELIVERED*) return 0 ;; esac
+    [ $tries -lt 3 ] || break
+    for _ in 1 2 3; do
+      kill -0 "$primary" 2>/dev/null || return 1
+      sleep 1
+    done
+  done
+  return 1
+}
+
+# Codex's steer, run as the dispatcher: waits for the primary ($1, its output
+# $2) to name its thread, then queues the message on it, up to three tries.
+steer_codex() {
+  local primary=$1 out=$2 bin=$3 text=$4 tid="" waited=0 tries=0
+  while [ -z "$tid" ]; do
+    tid=$(jq -r 'select(.type == "thread.started") | .thread_id' "$out" 2>/dev/null | head -1)
+    [ -n "$tid" ] && break
+    kill -0 "$primary" 2>/dev/null && [ $waited -lt 60 ] || return 1
+    sleep 1
+    waited=$((waited + 1))
+  done
+  while [ $tries -lt 3 ]; do
+    tries=$((tries + 1))
+    "$bin" queue --thread "$tid" --message "$text" && return 0
+    [ $tries -lt 3 ] && kill -0 "$primary" 2>/dev/null || return 1
+    sleep 3
+  done
+  return 1
+}
+
+# Delivers work items (files) into conversation $1's running session.
 start_dispatcher() {
-  local h=$1 file=$2 mode=$3 bin item text started age tid
+  local h=$1 mode=$2 bin items text started age pid sock f b
+  shift 2
   bin=$(engine_bin)
-  item=$(cat "$file")
+  items=$(jq -cs '.' "$@") || return 1
   text="$STEER_MARK: new work arrived in this conversation while you were still working on it. Fold it into what you are doing and answer it as your instructions say.
 
-$item"
+$items"
+  pid=$(cat "$STATE/runs/$h.pid" 2>/dev/null)
   case $ENGINE in
     claude)
       started=$(cat "$STATE/runs/$h.started" 2>/dev/null || now)
       age=$(($(now) - started))
-      run_bg "d-$h" dispatcher "$mode" "${AGENT_ENV[@]}" "$bin" -p \
+      sock="/tmp/cc-socks/$pid.sock"
+      local how="1. Call ListAgents. Find the primary: a local peer session (not you, not idle for hours) in that folder, started about ${age}s plus your own startup time ago.
+2. SendMessage to it (to = its listed name, plus [ref] when one is shown) with the block below, word for word.
+3. If that fails, retry with to = 'uds:$sock'."
+      # Its socket, when there is one, reaches it without a search.
+      [ -S "$sock" ] && how="1. SendMessage to = 'uds:$sock' with the block below, word for word.
+2. If that fails, call ListAgents, find the primary: a local peer session (not you, not idle for hours) in that folder, started about ${age}s plus your own startup time ago, and SendMessage the block to it (to = its listed name, plus [ref] when one is shown)."
+      run_bg "d-$h" dispatcher "$mode" steer_claude "${pid:-0}" "${AGENT_ENV[@]}" "$bin" -p \
         "You are filament-watch's steering dispatcher. New work arrived while another Claude Code session (the primary) is still working in this folder on the same conversation. Your only job is to deliver it into that running session.
 
-The primary is a claude process with OS pid $(cat "$STATE/runs/$h.pid" 2>/dev/null), started about ${age}s before you, in $AGENT_DIR.
-1. Call ListAgents. Find the primary: a local peer session (not you, not idle for hours) in that folder, started about ${age}s plus your own startup time ago.
-2. SendMessage to it (to = its listed name, plus [ref] when one is shown) with the block below, word for word.
-3. If that fails, retry with to = 'uds:/tmp/cc-socks/$(cat "$STATE/runs/$h.pid" 2>/dev/null).sock'.
+The primary is a claude process with OS pid $pid, started about ${age}s before you, in $AGENT_DIR.
+$how
 4. If you cannot deliver it at all, print exactly NOSIBLING and stop.
 After delivering it, print exactly DELIVERED. Never post to Filament and never do the work yourself.
 
@@ -1050,13 +1141,31 @@ $text" \
         --strict-mcp-config --no-session-persistence
       ;;
     codex)
-      tid=$(jq -r 'select(.type == "thread.started") | .thread_id' "$STATE/runs/$h.out" 2>/dev/null | head -1)
-      [ -n "$tid" ] || return 1
-      run_bg "d-$h" dispatcher "$mode" "$bin" queue --thread "$tid" --message "$text"
+      run_bg "d-$h" dispatcher "$mode" steer_codex "${pid:-0}" "$STATE/runs/$h.out" "$bin" "$text"
       ;;
+    *) return 1 ;;
   esac
-  mv "$file" "$STATE/runs/d-$h.item"
-  log "steering new work into the running session for $(cat "$STATE/tasks/$h.key" 2>/dev/null)"
+  mkdir -p "$STATE/runs/d-$h.items"
+  # A held item's name starts <hash>.<mode>.; the queue adds those back.
+  for f in "$@"; do b=$(basename "$f"); mv "$f" "$STATE/runs/d-$h.items/${b#*.*.}"; done
+  log "steering $# item(s) into the running session for $(cat "$STATE/tasks/$h.key" 2>/dev/null)"
+  return 0
+}
+
+# Starts the steer that waited while another was delivered, or queues it once
+# its session has ended.
+steer_held() {
+  local h=$1 files=() f mode
+  for f in "$STATE/steer/$h".*.json; do
+    [ -f "$f" ] && files+=("$f")
+  done
+  [ ${#files[@]} -gt 0 ] || return 0
+  mode=$(basename "${files[0]}" | cut -d. -f2)
+  if running "$h" && [ "$(cat "$STATE/runs/$h.mode" 2>/dev/null)" = "$mode" ] &&
+    start_dispatcher "$h" "$mode" "${files[@]}"; then
+    return 0
+  fi
+  for f in "${files[@]}"; do mv "$f" "$STATE/queue/"; done
 }
 
 enqueue() {
@@ -1232,7 +1341,7 @@ failure_note() {
 }
 
 finish_run() {
-  local id=$1 base="$STATE/runs/$1" kind rc mode h t is_error cost tid key why
+  local id=$1 base="$STATE/runs/$1" kind rc mode h t is_error cost tid key why f
   kind=$(cat "$base.kind" 2>/dev/null)
   rc=$(cat "$base.rc" 2>/dev/null)
   rc=${rc:-1}
@@ -1269,15 +1378,18 @@ finish_run() {
       ;;
     dispatcher)
       h=${id#d-}
-      if [ -f "$base.item" ]; then
+      if [ -d "$base.items" ]; then
         if { [ "$ENGINE" = claude ] && grep -q DELIVERED "$base.out" 2>/dev/null; } ||
           { [ "$ENGINE" = codex ] && [ "$rc" = 0 ]; }; then
           log "steered"
-          rm -f "$base.item"
+          rm -rf "$base.items"
           audit "$(jq -nc --argjson t "$t" --arg h "$h" '{t: $t, event: "steered", task: $h}')"
         else
           log "couldn't steer; the work waits for the running session to finish"
-          mv "$base.item" "$STATE/queue/$h.$mode.$t-steer.json"
+          for f in "$base.items"/*.json; do
+            [ -f "$f" ] && mv "$f" "$STATE/queue/$h.$mode.$(basename "$f")"
+          done
+          rm -rf "$base.items"
         fi
       fi
       ;;
@@ -1285,6 +1397,8 @@ finish_run() {
   mv -f "$base.out" "$base.last.out" 2>/dev/null
   mv -f "$base.err" "$base.last.err" 2>/dev/null
   rm -f "$base.kind" "$base.mode" "$base.started" "$base.spid" "$base.pid" "$base.rc" "$base.rc.new"
+  [ "$kind" = dispatcher ] && steer_held "$h"
+  return 0
 }
 
 # Finishes ended runs and stops ones past their time limit.
@@ -1343,10 +1457,14 @@ handle_item() {
   [ -f "$STATE/runs/d-$h.rc" ] && finish_run "d-$h"
   [ -f "$STATE/runs/$h.rc" ] && finish_run "$h"
   if running "$h"; then
-    if [ "$STEER" = on ] && [ "$(cat "$STATE/runs/$h.mode" 2>/dev/null)" = "$mode" ] && ! running "d-$h"; then
-      start_dispatcher "$h" "$file" "$mode" || enqueue "$h" "$mode" "$file"
-    else
+    if [ "$STEER" != on ] || [ "$(cat "$STATE/runs/$h.mode" 2>/dev/null)" != "$mode" ]; then
+      # Never folded into a session of another mode: it waits for its own.
       enqueue "$h" "$mode" "$file"
+    elif running "d-$h"; then
+      # Goes in with the next steer, once this one is delivered.
+      mv "$file" "$STATE/steer/$h.$mode.$(basename "$file")"
+    else
+      start_dispatcher "$h" "$mode" "$file" || enqueue "$h" "$mode" "$file"
     fi
   elif [ "$(active_primaries)" -ge "$MAX_PARALLEL" ] || queued_for "$h"; then
     # Behind this conversation's older work, when some waits.
@@ -1919,7 +2037,7 @@ pi_loop() {
 }
 
 watch_loop() {
-  local wait delay=1 rc item saved
+  local delay=1 rc item saved
   # The sessions it starts are the agent's own: the plugin's session-start
   # hook leaves them alone.
   export FILAMENT_WATCH_SESSION=1
@@ -1935,6 +2053,8 @@ watch_loop() {
   rm -f "$STATE/released"
   [ -t 2 ] && LOG_TEE=1
   trap shutdown TERM INT
+  # Steers a stopped watcher held now wait for their sessions.
+  for item in "$STATE/steer"/*.json; do [ -f "$item" ] && mv "$item" "$STATE/queue/"; done
   CURSOR=$(cat "$STATE/cursor" 2>/dev/null)
   run_info "$TRANSPORT"
   log "watching $NAME in $AGENT_DIR: $ENGINE, waiting by $TRANSPORT as $LISTENER_ID (filament-watch $WATCH_VERSION)"
@@ -1948,11 +2068,10 @@ watch_loop() {
   local checked=0
   while :; do
     read_config
+    WOKEN=""
     reap
     drain_queues
-    wait=55
-    if [ "$(active_primaries)" -gt 0 ] || queued_any; then wait=10; fi
-    fetch_work "$wait"
+    fetch_work 55
     rc=$?
     [ "$rc" = 4 ] || rm -f "$STATE/elsewhere"
     case $rc in
@@ -1973,7 +2092,7 @@ watch_loop() {
           printf '%s\n' "$CURSOR" > "$STATE/cursor"
         fi
         ;;
-      1) delay=1 ;;
+      1 | 5) delay=1 ;;
       2)
         log "Filament refused this agent's sign-in, or it was deleted or disconnected; stopping"
         shutdown 3
