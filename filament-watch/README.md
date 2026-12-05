@@ -300,9 +300,10 @@ script's), `listener_id`, `refused` (when Filament refused the agent),
 `state` (`running`, `restarting` between a watcher's runs, `refused` or
 `stopped`), `transport` (`token`, `wake` or `pi`, while it runs),
 `started_at` (when the running watcher started), `supervisor_started_at`,
-`script_version` (this script's) and `last_failure`: the newest failed
+`script_version` (this script's), `last_failure`: the newest failed
 session's `{t, at, kind, reason, exit, engine}` until a session finishes,
-where `kind` is the health status below. Times are UTC ISO 8601. Missing
+where `kind` is the health status below, and `server_restored_at` (when it
+last put back the engine's server entry). Times are UTC ISO 8601. Missing
 values are `null`.
 
 A failed session is also reported to Filament, so the agent's Status page

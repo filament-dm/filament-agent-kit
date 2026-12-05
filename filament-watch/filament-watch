@@ -954,6 +954,7 @@ ensure_server() {
   local err
   if err=$(register_server "$FILAMENT_SERVER_URL" "$FILAMENT_AGENT_TOKEN"); then
     log "$ENGINE had no $SERVER server for $AGENT_DIR; added it again with the saved sign-in"
+    now > "$STATE/server-restored"
     audit "$(jq -nc --argjson t "$(now)" --arg s "$SERVER" '{t: $t, event: "server_registered", server: $s}')"
   else
     log "$ENGINE has no $SERVER server for $AGENT_DIR and adding it failed: $err"
@@ -2417,6 +2418,7 @@ status_cmd() {
       --argjson login "$login" --argjson desktop "$desktop" --arg log "$STATE/log" \
       --arg tail "$(tail -n 10 "$STATE/log" 2>/dev/null)" --arg state "$state" --arg started "$started" \
       --arg sup_started "$sup_started" --arg script "$WATCH_VERSION" \
+      --arg restored "$(cat "$STATE/server-restored" 2>/dev/null)" \
       --argjson failure "$({ [ -s "$STATE/last-failure" ] && jq -c . "$STATE/last-failure"; } 2>/dev/null || echo null)" '
       def nul: if . == "" then null else . end;
       {agent: $agent, name: ($name | nul), home: ($home | nul), dir: $dir, server: $server,
@@ -2428,7 +2430,8 @@ status_cmd() {
        state: $state, transport: ($mode | nul),
        started_at: ($started | nul | if . then (tonumber | todate) else . end),
        supervisor_started_at: ($sup_started | nul), script_version: $script,
-       last_failure: ($failure | if . then .at = (.t | todate) else . end)}'
+       last_failure: ($failure | if . then .at = (.t | todate) else . end),
+       server_restored_at: ($restored | nul | if . then (tonumber | todate) else . end)}'
     return 0
   fi
   if [ -n "$pid" ]; then echo "running (pid $pid)"; else echo "not running"; fi

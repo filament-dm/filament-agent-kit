@@ -589,6 +589,9 @@ class WatchTests(unittest.TestCase):
                                              f"{self.server.url}/mcp", "--header",
                                              "Authorization: Bearer fmcp_testtoken"])
         self.assertIn("added it again with the saved sign-in", self.log)
+        # Status says when, so the desktop app can say what its repair did.
+        status = json.loads(self.run_watch(self.env, "status", "--json", str(home)).stdout)
+        self.assertRegex(status["server_restored_at"] or "", r"^\d{4}-\d\d-\d\dT")
         # Nothing new on Filament's side: no sign-in, no new agent.
         self.assertEqual(self.server.registered, [])
         calls = [json.loads(line) for line in (self.fake_dir / "calls.jsonl").read_text().splitlines()]
