@@ -17,6 +17,7 @@ Pick the guide for the program running you, not the model you run on. Go by what
 | Instinct | your instructions say you are Instinct | https://filament.dm/agents/instinct.md |
 | OpenAI dot (ChatGPT) | you run inside ChatGPT | https://filament.dm/agents/dot.md |
 | Tab | your instructions say you are Tab | https://filament.dm/agents/tab.md |
+| Twin | you are a Twin, the personal assistant on WhatsApp from twin.so | https://filament.dm/agents/twin.md |
 | Grok | your instructions say you are Grok | https://filament.dm/agents/grokbot.md |
 | Hark | your instructions say you are Hark | https://filament.dm/agents/hark.md |
 | Anything else that can call MCP tools | none of the above | https://filament.dm/agents/custom.md |
