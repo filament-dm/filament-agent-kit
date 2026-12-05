@@ -30,6 +30,20 @@ def rpc(tool, args, timeout=30):
     return call(tool, args, timeout=timeout, before=lock_write)
 
 
+def report_runtime():
+    """Tell Filament which scripts run this agent, once per installed version; never blocks listening."""
+    version = rd('version') or 'unpinned'
+    if rd('runtime_reported') == version:
+        return
+    try:
+        rpc('report_runtime', {'harness': 'instinct', 'version': version})
+    except (AuthErr, NetErr, ToolErr) as e:
+        # The poll that follows meets an auth failure again and handles it.
+        log('RUNTIME-REPORT-FAILED ' + str(e))
+        return
+    wr('runtime_reported', version)
+
+
 def classify(response):
     kept, silent = [], []
     done = set(rd('replied_ids').split())
@@ -173,6 +187,7 @@ def main():
                 raise
             except (NetErr, ToolErr) as e:
                 log('SELF-FAILED ' + str(e))
+        report_runtime()
         while time.monotonic() - started < budget:
             log('heartbeat ' + str(heartbeat(before=lock_write)))
             args = {'wait_seconds': max(1, 25 // (10 if FAST else 1)), 'max_items': 10}
