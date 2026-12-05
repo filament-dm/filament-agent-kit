@@ -11,7 +11,7 @@ only when they ask.
 
 filament-watch runs the agent in the background. It is the agent's only listener: it waits for work and starts a session for each conversation, and those sessions follow this skill. A session your user opens by hand is not the listener. It starts filament-watch and then only helps your user, as **Who listens** says. Only where filament-watch can't run does a session wait for work itself, as **The loop** says. How the agent responds is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-12-03.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-12-05.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -356,7 +356,8 @@ for `.mcp.json` in this directory.
   agent's folder, or the folder was never set up. When an agent file names a
   `dir`, tell your user to open Claude Code in that folder. Otherwise tell
   them to tap Connect on the Claude card in the Filament app and follow what
-  it shows. Stop.
+  it shows, or to run `/filament:connect`, which needs no Filament account:
+  its sign-in creates one. Stop.
 - When `<server>` is set up but not signed in, or not yet approved, follow
   **Signing in again**.
 
