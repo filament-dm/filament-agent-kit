@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-03.4"
+WATCH_VERSION="2026-12-04.1"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -915,12 +915,58 @@ work_prompt() {
   printf '\nWork items, from poll_work:\n```json\n%s\n```\n' "$items"
 }
 
+# Whether the engine's sessions in the agent's folder can find its server: a
+# local-scope entry for the folder, a user-scope one, or the folder's .mcp.json.
+# An unreadable config counts as present, so a file caught mid-write is left
+# alone.
+server_registered() {
+  local file dirs=() d
+  case $ENGINE in
+    claude)
+      file="${CLAUDE_CONFIG_DIR:-$USER_HOME}/.claude.json"
+      [ -f "$file" ] || return 1
+      dirs=("$AGENT_DIR")
+      d=$(cd "$AGENT_DIR" 2>/dev/null && pwd -P) && dirs+=("$d")
+      [ -n "$ON_WINDOWS" ] && dirs+=("$(native_path "$AGENT_DIR" | tr '\\' /)")
+      for d in "${dirs[@]}"; do
+        jq -e --arg d "$d" --arg s "$SERVER" '.projects[$d].mcpServers[$s] // .mcpServers[$s]' \
+          "$file" >/dev/null 2>&1 && return 0
+      done
+      jq -e --arg s "$SERVER" '.mcpServers[$s]' "$AGENT_DIR/.mcp.json" >/dev/null 2>&1 && return 0
+      jq -e . "$file" >/dev/null 2>&1 || return 0
+      return 1
+      ;;
+    codex)
+      file="${CODEX_HOME:-$USER_HOME/.codex}/config.toml"
+      grep -qF "[mcp_servers.$SERVER]" "$file" 2>/dev/null
+      ;;
+    *) return 0 ;;
+  esac
+}
+
+# The engine can lose the agent's server (a config rewrite, a `claude mcp
+# remove`) while the watcher's own sign-in still works, and then every session
+# reads its work with no way to answer. Waiting by token means Filament just
+# took that token, so it is put back as it is: no new sign-in, no new agent.
+ensure_server() {
+  [ "$TRANSPORT" = token ] && [ -n "$SERVER" ] || return 0
+  server_registered && return 0
+  local err
+  if err=$(register_server "$FILAMENT_SERVER_URL" "$FILAMENT_AGENT_TOKEN"); then
+    log "$ENGINE had no $SERVER server for $AGENT_DIR; added it again with the saved sign-in"
+    audit "$(jq -nc --argjson t "$(now)" --arg s "$SERVER" '{t: $t, event: "server_registered", server: $s}')"
+  else
+    log "$ENGINE has no $SERVER server for $AGENT_DIR and adding it failed: $err"
+  fi
+}
+
 start_primary() {
   local h=$1 mode=$2
   shift 2
   local task="$STATE/tasks/$h" t items sid created used fresh=no prompt bin key
   bin=$(engine_bin)
   [ -n "$bin" ] || { log "no $ENGINE command found; keeping the work queued"; return 1; }
+  ensure_server
   items=$(jq -cs '.' "$@") || return 1
   rm -f "$@"
   t=$(now)
@@ -1899,6 +1945,7 @@ watch_loop() {
   done
   delay=1
   own_the_start
+  local checked=0
   while :; do
     read_config
     reap
@@ -1911,6 +1958,9 @@ watch_loop() {
     case $rc in
       0)
         delay=1
+        # Once Filament has taken the token, so a Repair fixes the server
+        # without waiting for a message.
+        [ $checked = 1 ] || { checked=1; ensure_server; }
         saved=$(jq -r '.cursor // empty' "$STATE/.result")
         [ "$(jq '.work // [] | length' "$STATE/.result")" = 0 ] && rc=1
         while IFS= read -r item; do
@@ -2592,8 +2642,8 @@ register_server() {
       [ -n "$bin" ] || { echo "no claude command found"; return 1; }
       # For the agent's folder only, as the desktop app does. `claude mcp`
       # reads no stdin, so the token rides this one command's arguments.
-      (cd "$AGENT_DIR" && "$bin" mcp remove --scope local "$SERVER" >/dev/null 2>&1
-        "$bin" mcp add --scope local --transport http "$SERVER" "$url" \
+      (cd "$AGENT_DIR" && "${AGENT_ENV[@]}" "$bin" mcp remove --scope local "$SERVER" >/dev/null 2>&1
+        "${AGENT_ENV[@]}" "$bin" mcp add --scope local --transport http "$SERVER" "$url" \
           --header "Authorization: Bearer $token" < /dev/null > "$STATE/.register" 2>&1) ||
         { tail -n 3 "$STATE/.register"; rm -f "$STATE/.register"; return 1; }
       rm -f "$STATE/.register"
