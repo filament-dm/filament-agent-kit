@@ -154,9 +154,18 @@ if args[:2] == ["auth", "status"]:
     print(json.dumps({"loggedIn": signed_in}))
     sys.exit(0 if signed_in else 1)
 if args[:1] == ["mcp"]:
-    # `claude mcp add/remove`, as `filament-watch login` runs them.
+    # `claude mcp add/remove`, as `filament-watch login` runs them. Local
+    # scope lands under the folder in ~/.claude.json, as Claude Code keeps it.
     with open(fake / "mcp.jsonl", "a") as f:
         f.write(json.dumps({"args": args, "cwd": os.getcwd()}) + "\n")
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home(), ".claude.json")
+    data = json.loads(config.read_text()) if config.exists() else {}
+    servers = data.setdefault("projects", {}).setdefault(os.getcwd().replace("\\", "/"), {}).setdefault("mcpServers", {})
+    if args[1] == "add":
+        servers[args[6]] = {"type": "http", "url": args[7]}
+    elif args[1] == "remove":
+        servers.pop(args[-1], None)
+    config.write_text(json.dumps(data))
     sys.exit(0)
 prompt = value("-p") or ""
 error = os.environ.get("FAKE_ERROR")
@@ -460,6 +469,9 @@ class WatchTests(unittest.TestCase):
         self.claude.chmod(0o755)
         self.server = FakeFilament(self.fake_dir)
         self.addCleanup(self.server.close)
+        # Claude Code already has the agent's server, as setup leaves it.
+        (base / ".claude.json").write_text(json.dumps(
+            {"mcpServers": {"filament-tester": {"type": "http", "url": "https://example.invalid/mcp"}}}))
         self.env = {
             "PATH": os.environ["PATH"],
             "HOME": str(base),
@@ -557,6 +569,38 @@ class WatchTests(unittest.TestCase):
         calls = [json.loads(line) for line in (self.fake_dir / "calls.jsonl").read_text().splitlines()]
         self.assertTrue(calls)
         self.assertFalse(any(c["token"] for c in calls))
+
+    def test_a_lost_server_is_added_again_with_the_saved_sign_in(self):
+        home = self.use_home()
+        (Path(self.env["HOME"]) / ".claude.json").write_text(json.dumps({"projects": {}}))
+        self.state.mkdir(exist_ok=True)
+        (self.state / "token").write_text("fmcp_testtoken\n")
+        self.conf.write_text(self.conf.read_text() + f"server_url={self.server.url}/mcp\n")
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}},
+                               {"hold": True, "after_sessions": 1,
+                                "result": {"work": [message_item("$e2")], "cursor": "c2"}}]
+        self.run_watch(self.env, "run", str(home))
+        self.assertEqual(len(self.claude_calls("work")), 2, self.log)
+        # Put back once, before the first session, with the token it already had.
+        add = [c for c in self.mcp_calls() if c["args"][1] == "add"]
+        self.assertEqual(len(add), 1, self.log)
+        self.assertEqual(norm(add[0]["cwd"]), norm(self.folder))
+        self.assertEqual(add[0]["args"][1:], ["add", "--scope", "local", "--transport", "http", "filament-tester",
+                                             f"{self.server.url}/mcp", "--header",
+                                             "Authorization: Bearer fmcp_testtoken"])
+        self.assertIn("added it again with the saved sign-in", self.log)
+        # Nothing new on Filament's side: no sign-in, no new agent.
+        self.assertEqual(self.server.registered, [])
+        calls = [json.loads(line) for line in (self.fake_dir / "calls.jsonl").read_text().splitlines()]
+        self.assertFalse(any(c["token"] for c in calls))
+
+    def test_a_server_from_the_folders_mcp_json_is_left_alone(self):
+        (Path(self.env["HOME"]) / ".claude.json").write_text(json.dumps({"projects": {}}))
+        (self.folder / ".mcp.json").write_text(json.dumps({"mcpServers": {"filament-tester": {"url": "x"}}}))
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch(self.token_env())
+        self.assertEqual(len(self.claude_calls("work")), 1, self.log)
+        self.assertEqual(self.mcp_calls(), [])
 
     def test_it_runs_with_no_command_and_keeps_its_state_in_the_folder(self):
         self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
