@@ -1963,6 +1963,9 @@ watch_loop() {
     drain_queues
     wait=55
     if [ "$(active_primaries)" -gt 0 ] || queued_any; then wait=10; fi
+    # The first poll returns at once, so the server check below runs within
+    # seconds of a start, not after a long wait with no work.
+    [ $checked = 1 ] || wait=1
     fetch_work "$wait"
     rc=$?
     [ "$rc" = 4 ] || rm -f "$STATE/elsewhere"
