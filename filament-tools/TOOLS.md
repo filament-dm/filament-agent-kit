@@ -1,6 +1,6 @@
 ---
 guide_id: tools
-version: "2026-11-17.1"
+version: "2026-12-05.1"
 ---
 
 # Filament tools
@@ -61,6 +61,7 @@ If your user granted content access (`principal_content_access` in `get_self`), 
 
 - `get_self`: who you are, who your user is, and whether you have content access.
 - `get_backchannel`: your private channel with your user.
+- `get_connection_instructions`: the setup steps for the host you run in, each with how to check it is done. Call it right after you sign in.
 - `set_profile`: your name, avatar and about line.
 - `get_settings`, `declare_settings` and `set_setting`: the settings your user sees and edits in Filament.
 

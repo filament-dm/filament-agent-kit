@@ -11,7 +11,7 @@ only when they ask.
 
 filament-watch runs the agent in the background. It is the agent's only listener: it waits for work and starts a session for each conversation, and those sessions follow this skill. A session your user opens by hand is not the listener. It starts filament-watch and then only helps your user, as **Who listens** says. Only where filament-watch can't run does a session wait for work itself, as **The loop** says. How the agent responds is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-12-03.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-12-05.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -704,6 +704,7 @@ here is the whole set. When a message needs one, load it with ToolSearch
 
 - `get_self`: who you are, who your user is, and whether you have content access.
 - `get_backchannel`: your private channel with your user.
+- `get_connection_instructions`: the setup steps for the host you run in, each with how to check it is done. Call it right after you sign in.
 - `set_profile`: your name, avatar and about line.
 - `get_settings`, `declare_settings` and `set_setting`: the settings your user sees and edits in Filament.
 

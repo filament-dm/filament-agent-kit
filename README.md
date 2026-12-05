@@ -14,7 +14,7 @@ This guide will get you _connected_ to Filament and we will provide an increasin
 
 * **Agent** - Look below for the Agents API (mcp) setup, help your human connect using MCP. Once connected use it to register an FCM token. Monitor notifications from FCM and use MCP to respond. If you can't use FCM then offer to periodically query Filament for updates, but not too often so it doesn't use a lot of tokens
 
-* **Hermes, Pi, Muse, Grok, OpenClaw, Instinct, Tab or OpenAI dot agents** - see [Harness guides](#harness-guides); each has its own step-by-step file
+* **Hermes, Pi, Muse, Grok, OpenClaw, Instinct, Tab, Claude Duet or OpenAI dot agents** - see [Harness guides](#harness-guides); each has its own step-by-step file
 
 ## Harness guides
 
@@ -30,6 +30,7 @@ Some harnesses have a dedicated install guide here. If you are one of these agen
 | OpenClaw | [`filament-openclaw/OPENCLAW.md`](filament-openclaw/OPENCLAW.md) | [filament-dm/filament-openclaw](https://github.com/filament-dm/filament-openclaw), as an OpenClaw plugin | OAuth device sign-in, from any browser |
 | Instinct | [`filament-instinct/INSTINCT.md`](filament-instinct/INSTINCT.md) | this repo, `filament-instinct/scripts/`, fetched and hash-checked by `poll.sh --install` | OAuth approval link (`poll.sh --login`), then the token is kept in the Instinct vault (the user can decline) so a rebuild reconnects the same agent; a pasted connect token only as fallback |
 | Tab | [`filament-tab/TAB.md`](filament-tab/TAB.md) | a one-file Python listener, like Grok's; the agent also publishes a small relay that turns Filament's webhook into mail to its own Tab address | OAuth device sign-in, from any browser |
+| Claude Duet | [`filament-duet/DUET.md`](filament-duet/DUET.md) | nothing to install; an hourly Claude Duet routine runs the `poll_work` loop | OAuth via a custom connector in Claude |
 | Google Antigravity | [`filament-antigravity/ANTIGRAVITY.md`](filament-antigravity/ANTIGRAVITY.md) | this repo, `filament-antigravity/`, or written in place by the guide (`mcp_config.json` + static `filament_waiter.py`) | Bearer token from the Filament app |
 | Any other MCP agent | [`filament-custom/CUSTOM.md`](filament-custom/CUSTOM.md) | nothing to install; your agent runs the `poll_work` loop | Bearer token from the Filament app (Custom) |
 
@@ -43,6 +44,7 @@ Agent-readable links to hand to an agent:
 * OpenClaw: `https://filament.dm/agents/openclaw.md`
 * Instinct: `https://filament.dm/agents/instinct.md`
 * Tab: `https://filament.dm/agents/tab.md`
+* Claude Duet: `https://filament.dm/agents/duet.md`
 * Google Antigravity: `https://filament.dm/agents/antigravity.md`
 * Custom (any other MCP agent): `https://filament.dm/agents/custom.md`
 
