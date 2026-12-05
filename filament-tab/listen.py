@@ -26,7 +26,7 @@ import urllib.request
 import uuid
 
 # The guide version in TAB.md; bump both together.
-REVISION = '2026-11-24.1'
+REVISION = '2026-12-05.1'
 STATE = os.environ.get('FM_STATE') or os.path.dirname(os.path.abspath(__file__))
 DEFAULT_ENDPOINT = 'https://api.filament.dm/mcp/agents'
 POLL_WAIT = 60
@@ -307,8 +307,10 @@ def rpc(method, params, timeout):
         raise Transient('invalid response body')
 
 
-def poll(cursor, acks, wait, timeout):
+def poll(cursor, acks, wait, timeout, max_items=None):
     args = {'wait_seconds': wait}
+    if max_items is not None:
+        args['max_items'] = max_items
     if cursor:
         args['cursor'] = cursor
     if acks:
@@ -523,6 +525,39 @@ def listen(state, budget, session_max, call_id, metrics):
     return 'AGAIN', {'session_id': state['session']['id']}
 
 
+def peek():
+    """Pre-turn check: renew the wake, then look for work without taking it.
+
+    Polls once with the saved cursor and throws the new one away. The cursor
+    is the acknowledgement, so the work comes back to the next listener run.
+    Handing work over marks it read, so this asks for one item at most.
+    Returns (line, needs_turn)."""
+    with lock() as acquired:
+        if not acquired or legacy_running():
+            return 'RUNNING', False
+        state = load()
+        if state['auth_failed']:
+            return 'AUTH_FAILED', True
+        if state['pending']:
+            return 'PENDING', True
+        renew_wake()
+        wake = wake_summary()
+        if wake.get('error'):
+            return 'WAKE_ERROR %s' % wake['error'], True
+        if not state['cursor']:
+            # A cursorless poll would acknowledge up to the server's position.
+            return 'NO_CURSOR', True
+        try:
+            response = poll(state['cursor'], [], 0, HTTP_SLACK, max_items=1)
+        except AuthFailed:
+            return 'AUTH_FAILED', True
+        except Transient as exc:
+            return 'POLL_FAILED %s' % exc, True
+        if response.get('work'):
+            return 'WORK', True
+        return 'IDLE', False
+
+
 def execute(args, call_id, metrics):
     with lock() as acquired:
         if not acquired or legacy_running():
@@ -582,6 +617,8 @@ def main():
     operations.add_argument('--wake', action='store_true',
                             help='register the relay hook URL and webhook secret, read from stdin, as Filament\'s wake')
     operations.add_argument('--wake-off', action='store_true', help='stop Filament\'s webhook wake')
+    operations.add_argument('--peek', action='store_true',
+                            help='pre-turn check: renew the wake, look for work without taking it; exit 1 when a turn is needed')
     parser.add_argument('--endpoint', help='store a non-default endpoint with --token')
     parser.add_argument('--ack', default='', help='skipped event ids, comma-separated, with --done only')
     # A Tab has one conversation lane: anything else waits while this listens,
@@ -629,6 +666,14 @@ def main():
         if body is not None:
             print(body)
         return
+    if args.peek:
+        try:
+            line, needs_turn = peek()
+        except (StateError, OSError) as exc:
+            line, needs_turn = 'ERROR %s' % exc, True
+        event('PEEK', result=line.split(' ', 1)[0])
+        print(line)
+        sys.exit(1 if needs_turn else 0)
     call_id = uuid.uuid4().hex
     started = time.monotonic()
     mode = 'done' if args.done else 'resume' if args.resume else 'again' if args.again else 'start'

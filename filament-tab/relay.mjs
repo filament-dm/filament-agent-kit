@@ -5,6 +5,7 @@ const DEFAULTS = {
   MAIL_TO: "<handle>@mail.tab.bot",
   WEBHOOK_SECRET: "whsec_<base64-32-bytes>",
   EMAIL_API_KEY: "<email-api-key>",
+  ANCHOR_MSG_ID: "<anchor-message-id>",
 };
 const MAIL_FROM = "Filament wake relay <onboarding@resend.dev>";
 const SEEN_TTL = 24 * 60 * 60;
@@ -70,11 +71,14 @@ export default {
       // The same idempotency key also limits concurrent/retried sends while KV catches up.
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
       const mailId = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+      // Thread every wake onto the anchor mail: an idle Tab wakes on replies to its own mail.
+      const anchor = `<${config.ANCHOR_MSG_ID}>`;
       const response = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: { Authorization: "Bearer " + config.EMAIL_API_KEY, "Content-Type": "application/json",
           "Idempotency-Key": "filament-" + mailId },
-        body: JSON.stringify({ from: MAIL_FROM, to: [config.MAIL_TO], subject, text }),
+        body: JSON.stringify({ from: MAIL_FROM, to: [config.MAIL_TO], subject, text,
+          headers: { "In-Reply-To": anchor, References: anchor } }),
       });
       if (!response.ok) return json({ ok: false, error: "mail failed" }, 502);
       // Record only accepted mail: a failed send must remain retryable.

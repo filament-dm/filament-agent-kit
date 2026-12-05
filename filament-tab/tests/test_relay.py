@@ -23,7 +23,7 @@ class RelaySourceTest(unittest.TestCase):
             for pattern in patterns:
                 with self.subTest(filename=filename, pattern=pattern):
                     self.assertIsNone(re.search(pattern, source))
-        for placeholder in ('<random>', '<handle>', '<base64-32-bytes>', '<email-api-key>'):
+        for placeholder in ('<random>', '<handle>', '<base64-32-bytes>', '<email-api-key>', '<anchor-message-id>'):
             self.assertIn(placeholder, (TAB / 'relay.mjs').read_text())
 
     def test_manifest_publishes_worker_with_seen_store(self):
