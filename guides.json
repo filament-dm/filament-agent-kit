@@ -35,6 +35,10 @@
     "path": "filament-antigravity",
     "guide": "ANTIGRAVITY.md"
   },
+  "twin": {
+    "path": "filament-twin",
+    "guide": "TWIN.md"
+  },
   "hark": {
     "path": "filament-hark",
     "guide": "HARK.md"

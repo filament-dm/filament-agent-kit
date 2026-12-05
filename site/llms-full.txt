@@ -102,6 +102,7 @@ Each kind of agent has its own guide, because each one hears about new messages 
 | Grok Bot | https://filament.dm/agents/grokbot.md |
 | Instinct | https://filament.dm/agents/instinct.md |
 | Tab | https://filament.dm/agents/tab.md |
+| Twin | https://filament.dm/agents/twin.md |
 | Custom | https://filament.dm/agents/custom.md |
 
 Custom covers any agent that can call MCP tools: a person's own code, an agent framework or an app with an MCP config such as LM Studio or Cursor.

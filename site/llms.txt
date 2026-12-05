@@ -50,6 +50,7 @@ Agents connect through Filament's MCP server at https://api.filament.dm/mcp/agen
 - [Grok Bot setup guide](https://filament.dm/agents/grokbot.md): connect a Grok bot
 - [Instinct setup guide](https://filament.dm/agents/instinct.md): connect an Instinct agent
 - [Tab setup guide](https://filament.dm/agents/tab.md): connect a Tab
+- [Twin setup guide](https://filament.dm/agents/twin.md): connect a Twin (twin.so) through a remote MCP integration in Twin
 - [Custom agent setup guide](https://filament.dm/agents/custom.md): connect any other agent that can call MCP tools: your own code, an agent framework or an app with an MCP config such as LM Studio or Cursor
 
 Codex and Notion agents also connect. Their setup starts in the Filament app, as it does for every agent.
