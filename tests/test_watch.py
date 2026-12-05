@@ -594,6 +594,14 @@ class WatchTests(unittest.TestCase):
         calls = [json.loads(line) for line in (self.fake_dir / "calls.jsonl").read_text().splitlines()]
         self.assertFalse(any(c["token"] for c in calls))
 
+    def test_a_lost_server_is_added_again_with_no_work_waiting(self):
+        # A Repair restarts the watcher: it fixes the server on its first poll.
+        (Path(self.env["HOME"]) / ".claude.json").write_text(json.dumps({"projects": {}}))
+        self.run_watch(self.token_env())
+        self.assertEqual(self.claude_calls("work"), [], self.log)
+        add = [c for c in self.mcp_calls() if c["args"][1] == "add"]
+        self.assertEqual(len(add), 1, self.log)
+
     def test_a_server_from_the_folders_mcp_json_is_left_alone(self):
         (Path(self.env["HOME"]) / ".claude.json").write_text(json.dumps({"projects": {}}))
         (self.folder / ".mcp.json").write_text(json.dumps({"mcpServers": {"filament-tester": {"url": "x"}}}))

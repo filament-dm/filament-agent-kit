@@ -1945,6 +1945,7 @@ watch_loop() {
   done
   delay=1
   own_the_start
+  local checked=0
   while :; do
     read_config
     reap
@@ -1957,6 +1958,9 @@ watch_loop() {
     case $rc in
       0)
         delay=1
+        # Once Filament has taken the token, so a Repair fixes the server
+        # without waiting for a message.
+        [ $checked = 1 ] || { checked=1; ensure_server; }
         saved=$(jq -r '.cursor // empty' "$STATE/.result")
         [ "$(jq '.work // [] | length' "$STATE/.result")" = 0 ] && rc=1
         while IFS= read -r item; do
