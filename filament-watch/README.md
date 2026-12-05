@@ -200,6 +200,14 @@ how the server types the agent: an approval reconnects the agent being
 reconnected, else claims the owner's newest reservation of that type, else
 makes a new one. Pi agents sign in from Pi.
 
+A watcher waiting by token checks before each session that the engine still
+has the agent's server: a local-scope entry for the folder or a user-scope one
+in `~/.claude.json`, the folder's `.mcp.json`, or the table in
+`~/.codex/config.toml`. When it is gone, the watcher registers it again the
+same way, with the token Filament just accepted. No sign-in happens and
+nothing changes on Filament's side. A token Filament refuses still stops the
+watcher, and the agent needs Reconnect.
+
 ## Pi
 
 Filament's Pi package already waits for work and answers inside Pi, so for
