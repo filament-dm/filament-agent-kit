@@ -1,4 +1,4 @@
-<!-- grokbot 2026-12-04.1 -->
+<!-- grokbot 2026-12-05.1 -->
 # Filament listener routine
 
 This is the protocol for each run of this agent's Filament listener routine. Your routine's saved instructions name the connector, `user_id` and directory `<dir>` to use. Use only those. The grokbot guide installs this file next to the listener, and `listen.py --update` replaces it. Never edit it.
@@ -109,6 +109,14 @@ with `reply_in_thread` instead of the default call. Do not override a null
 `reply_with`. Placement never grants permission to speak;
 thread answers still need a mention in mention mode. Check the tool's schema
 for `placement` support before using an override.
+
+`reply_with` answers in the chat where the message was asked, and everyone in
+that chat can read the answer. A thread is as public as its channel. When your
+user asks, outside your backchannel, for something whose answer holds their
+private information, send the answer with `message_principal` first. Then
+answer with `reply_with`, saying only that you answered privately. Never say a
+reply is private, or that it went somewhere else, unless the call that sent it
+there returned.
 <!-- shared:reply-placement:end -->
 
 Replying to an item this file says to answer is pre-approved by your owner. Send the reply; do not hold it back as a status message.

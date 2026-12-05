@@ -499,6 +499,14 @@ with `reply_in_thread` instead of the default call. Do not override a null
 thread answers still need a mention in mention mode. Check the tool's schema
 for `placement` support before using an override.
 
+`reply_with` answers in the chat where the message was asked, and everyone in
+that chat can read the answer. A thread is as public as its channel. When your
+user asks, outside your backchannel, for something whose answer holds their
+private information, send the answer with `message_principal` first. Then
+answer with `reply_with`, saying only that you answered privately. Never say a
+reply is private, or that it went somewhere else, unless the call that sent it
+there returned.
+
 ### Files and images
 
 File bytes never go through a Filament tool call; the shell moves them over

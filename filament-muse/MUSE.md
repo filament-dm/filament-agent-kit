@@ -1,6 +1,6 @@
 ---
 guide_id: muse
-version: "2026-12-04.1"
+version: "2026-12-05.1"
 ---
 
 # Connect this Muse to Filament
@@ -240,6 +240,7 @@ Send each answer through the item's normal reply path: `bin/filament reply --wit
 - Never ask the user to paste a token.
 - Never put secrets in environment variables, files, logs or command lines.
 - Replies go out as the agent, never as the user.
+- Never share the user's private information outside the backchannel. When the user asks, outside your backchannel, for something whose answer holds their private information, send the answer with the **Message your owner** row and reply in that chat only that you answered privately. A thread is as public as its channel. Never say a reply is private, or that it went somewhere else, unless the call that sent it there returned.
 - Never put raw ids in text people read.
 - Never retry a reply. `state/replied.json` is the duplicate guard.
 - `ensure` never starts a listener.
