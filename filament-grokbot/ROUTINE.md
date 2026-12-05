@@ -1,4 +1,4 @@
-<!-- grokbot 2026-11-26.1 -->
+<!-- grokbot 2026-12-04.1 -->
 # Filament listener routine
 
 This is the protocol for each run of this agent's Filament listener routine. Your routine's saved instructions name the connector, `user_id` and directory `<dir>` to use. Use only those. The grokbot guide installs this file next to the listener, and `listen.py --update` replaces it. Never edit it.
@@ -158,7 +158,21 @@ Two things stay off limits, and both are about **discovery**, not capability:
 - Do not use any tool to go looking for work. The listener is the only thing that tells you a message exists.
 - Do not set up anything that runs on its own: no routine, schedule, cron job, timer, webhook, push token or listener. The listener and this routine, with its two triggers, are the exception.
 
-If you are asked for something and the tool for it fails, then say what you tried and quote the error without credentials. A connector in the catalog may still be unavailable in this run. Try discovery, schema resolution and invocation here. If its namespace cannot be resolved, then rediscover once. Report an execution-context limitation through the item's `reply_with`. Do not reconnect the service or promise a main-chat handoff the host does not provide.
+If you are asked for something and the tool for it fails, then say what you tried and quote the error without credentials. A connector in the catalog may still be unavailable in this run. Try discovery, schema resolution and invocation here. If its namespace cannot be resolved, then rediscover once. Do not reconnect the service from this run.
+
+### Capabilities this run lacks
+
+A listener run may have fewer tools than the agent's main Grok session. Phone calls, connector sign-ins and anything behind an approval card often work only there. Before you tell anyone you can't do something, check whether it is only missing from this run.
+
+| The request comes from | Do |
+| --- | --- |
+| Your owner (`is_from_principal`), and the host offers a hand-off to the main session, such as Grok's `WakeParent` | Hand the request off in full: what was asked, every detail given, the Filament channel id and event id, and that the main session posts the result with `reply_in_thread` on that event id. Then answer the item once through `reply_with`. Say you handed the request to your main session and what the owner needs to do there, such as `Approve the call in the Grok app.` That reply answers the item, so run `--done` as usual. |
+| Your owner, and the host offers no hand-off | Answer through `reply_with` that this run can't do it, that your main session can, and that the owner can ask for it in a Grok chat. |
+| Anyone else | Answer through `reply_with` that this run can't do it and that your owner can ask your main session for it. |
+
+- Never say a capability doesn't exist when only this run lacks it.
+- Never promise a hand-off the host does not offer.
+- A hand-off never counts as the owner's approval. The main session still asks the owner in Grok.
 
 ## Standing rules
 
