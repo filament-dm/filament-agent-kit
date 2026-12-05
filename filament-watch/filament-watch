@@ -1220,6 +1220,10 @@ failure_note() {
     return 0
   fi
   case $kind in
+    session_failing) [ "$why" = "$(no_server_why)" ] &&
+      body="filament-watch: I read your message, but $engine on this computer has no Filament server for me, so I couldn't answer. Press Repair or Reconnect on my Status page in the Filament desktop app." ;;
+  esac
+  [ -n "${body:-}" ] || case $kind in
     usage_limit) body="filament-watch: $engine is out of usage on this computer, so I can't answer for now. It said: ${why:-nothing}. Send your message again once the limit resets." ;;
     out_of_credits) body="filament-watch: $engine's account on this computer is out of credit, so I can't answer. It said: ${why:-nothing}. Add credit to the account, then send your message again." ;;
     signed_out) body="filament-watch: $engine on this computer isn't signed in, so I can't answer. It said: ${why:-nothing}. Sign it in again, then send your message again." ;;
@@ -1231,6 +1235,8 @@ failure_note() {
     log "couldn't tell the principal about the failure"
   fi
 }
+
+no_server_why() { printf '%s has no Filament server for this agent, so it read the work and could not answer' "$(engine_label)"; }
 
 finish_run() {
   local id=$1 base="$STATE/runs/$1" kind rc mode h t is_error cost tid key why
@@ -1254,12 +1260,16 @@ finish_run() {
         is_error=$(jq -r '.is_error // false' "$base.out" 2>/dev/null || echo true)
         cost=$(jq -r '.total_cost_usd // "null"' "$base.out" 2>/dev/null || echo null)
       fi
-      if [ "$rc" = 0 ] && [ "$is_error" != true ]; then
+      # Finished, but with no Filament server it read the work and couldn't
+      # answer: a failure, even though the engine says it went well.
+      local no_server=""
+      [ "$rc" = 0 ] && [ "$is_error" != true ] && [ "$TRANSPORT" = token ] && ! server_registered && no_server=1
+      if [ "$rc" = 0 ] && [ "$is_error" != true ] && [ -z "$no_server" ]; then
         log "session for $key finished"
         [ -f "$STATE/last-failure" ] && report_health ok
         rm -f "$STATE/last-failure" "$STATE"/told-* "$STATE"/health-*
       else
-        why=$(failure_reason "$base.out" "$base.err")
+        if [ -n "$no_server" ]; then why=$(no_server_why); else why=$(failure_reason "$base.out" "$base.err"); fi
         log "session for $key failed (exit $rc): $why"
         # A session that failed starts fresh next time.
         tset "$STATE/tasks/$h" "session_$mode" ""

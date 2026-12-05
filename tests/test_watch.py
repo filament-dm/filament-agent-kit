@@ -158,6 +158,9 @@ if args[:1] == ["mcp"]:
     # scope lands under the folder in ~/.claude.json, as Claude Code keeps it.
     with open(fake / "mcp.jsonl", "a") as f:
         f.write(json.dumps({"args": args, "cwd": os.getcwd()}) + "\n")
+    if os.environ.get("FAKE_MCP_FAIL"):
+        print("couldn't write the config", file=sys.stderr)
+        sys.exit(1)
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home(), ".claude.json")
     data = json.loads(config.read_text()) if config.exists() else {}
     servers = data.setdefault("projects", {}).setdefault(os.getcwd().replace("\\", "/"), {}).setdefault("mcpServers", {})
@@ -604,6 +607,22 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(self.claude_calls("work"), [], self.log)
         add = [c for c in self.mcp_calls() if c["args"][1] == "add"]
         self.assertEqual(len(add), 1, self.log)
+
+    def test_a_session_with_no_server_is_a_failure_even_when_it_finished(self):
+        # The server can't be put back, so the session reads the work and can't
+        # answer: reported as failing, and the principal is told.
+        (Path(self.env["HOME"]) / ".claude.json").write_text(json.dumps({"projects": {}}))
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch({**self.token_env(), "FAKE_MCP_FAIL": "1"})
+        self.assertEqual(len(self.claude_calls("work")), 1, self.log)
+        self.assertIn("adding it failed", self.log)
+        failure = json.loads((self.state / "last-failure").read_text())
+        self.assertEqual(failure["kind"], "session_failing")
+        self.assertIn("has no Filament server for this agent", failure["reason"])
+        health = [c["arguments"] for c in self.server.calls if c["name"] == "report_health"]
+        self.assertEqual(health[-1]["status"], "session_failing", self.log)
+        told = [c["arguments"]["markdown_body"] for c in self.server.calls if c["name"] == "message_principal"]
+        self.assertTrue(told and "no Filament server for me" in told[-1], told)
 
     def test_a_server_from_the_folders_mcp_json_is_left_alone(self):
         (Path(self.env["HOME"]) / ".claude.json").write_text(json.dumps({"projects": {}}))
@@ -1543,8 +1562,9 @@ class WatchTests(unittest.TestCase):
             "agent", "name", "home", "dir", "server", "engine", "running", "pid", "supervisor_pid",
             "mode", "version", "listener_id", "refused", "listening_elsewhere", "starts_at_login",
             "desktop_app", "log", "log_tail", "state", "transport", "started_at",
-            "supervisor_started_at", "script_version", "last_failure"})
+            "supervisor_started_at", "script_version", "last_failure", "server_restored_at"})
         self.assertIsNone(status["last_failure"])
+        self.assertIsNone(status["server_restored_at"])
         self.assertEqual(stopped["state"], "stopped")
         self.assertIsNone(stopped["transport"])
         self.assertIsNone(stopped["started_at"])

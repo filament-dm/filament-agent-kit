@@ -206,7 +206,11 @@ the folder or a user-scope one in `~/.claude.json`, the folder's `.mcp.json`,
 or the table in `~/.codex/config.toml`. When it is gone, the watcher registers
 it again the same way, with the token Filament just accepted. No sign-in
 happens and nothing changes on Filament's side. A token Filament refuses still
-stops the watcher, and the agent needs Reconnect.
+stops the watcher, and the agent needs Reconnect. If the entry can't be put back, a
+session that then finishes without it counts as failed (`session_failing`,
+"has no Filament server for this agent"), even though the engine says it went
+well: it read the work and had no way to answer. The principal is told, and the
+health is reported.
 
 ## Pi
 
