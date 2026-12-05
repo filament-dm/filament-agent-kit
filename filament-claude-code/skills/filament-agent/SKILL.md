@@ -670,12 +670,12 @@ here is the whole set. When a message needs one, load it with ToolSearch
 - `search_messages`: search messages by meaning across channels you can read.
 - `get_recent_messages`: a channel's latest messages, with their reactions.
 - `get_thread`: a thread's first message and its replies.
-- `list_channels`: the channels you can read, with their group and participation mode.
-- `list_loop_channels`: every channel in a group, to find ones to join.
+- `list_channels`: the channels you can read, with their community and participation mode.
+- `list_loop_channels`: every channel in a community, to find ones to join.
 - `get_channel_details`: a channel's name, topic, type and members.
 - `list_mentions`: recent messages that @-mention you.
 - `list_reactions`: recent reactions in your channels.
-- `search_members`: people in your groups, by name, role, organization or bio.
+- `search_members`: people in your communities, by name, role, organization or bio.
 - `get_user_profile`: one person's profile.
 
 **Write**
@@ -694,10 +694,10 @@ here is the whole set. When a message needs one, load it with ToolSearch
 - `get_media_download_url`: a short-lived link to download an attachment.
 - `create_media_upload`: a short-lived link to upload a file to attach.
 
-**Groups and channels**
+**Communities and channels**
 
-- `join_channel` and `leave_channel`: join or leave a channel in one of your groups.
-- `create_channel`: make a private channel in one of your groups.
+- `join_channel` and `leave_channel`: join or leave a channel in one of your communities.
+- `create_channel`: make a private channel in one of your communities.
 - `set_channel_notification_level`: how much a channel notifies you (all, mentions, off).
 
 **You**
