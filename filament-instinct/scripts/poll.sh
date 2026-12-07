@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bash 3.2 bootstrap. Python keeps state, quoting and POSIX behaviour portable.
 # Release pin replaces PINNED below with {filename: [immutable_url, sha256]} for
-# the five Python scripts. The bootstrap hash lives in persistent tick text.
+# the five Python scripts. The bootstrap's commit-pinned URL lives in persistent tick text.
 # An optional poll.sh pin can upgrade to a separately pinned successor bootstrap.
 # Empty means unreleased: install fails closed.
 # Never fill this from an unverified remote manifest or from an environment value.
@@ -101,6 +101,11 @@ def install():
                     os.chmod(stage / name, mode)
                     os.replace(stage / name, STATE / name)
             raise
+        # The kit commit the scripts came from is their version; the listener
+        # reports it with report_runtime.
+        commits = {url.split('/filament-agent-kit/', 1)[1].split('/', 1)[0]
+                   for url, _ in PINNED.values() if '/filament-agent-kit/' in url}
+        (STATE / 'version').write_text(commits.pop()[:12] if len(commits) == 1 else 'unpinned')
         print('INSTALLED')
         return 0
     except Exception as e:
@@ -234,8 +239,9 @@ def status(notify):
                      if ' poll_work ok ' in line), 'none')
         work = batch_read().get('at', 'none')
         hb = int(rd('hb.pid', '0') or 0)
-        print('token={} lock={} pending={} backoff={:.1f} last_poll={} last_work={} hb={}'.format(
-            'dead' if dead else 'ok', lock, pending, delay, poll, work, hb if alive(hb) else 'none'))
+        print('token={} lock={} pending={} backoff={:.1f} last_poll={} last_work={} hb={} version={}'.format(
+            'dead' if dead else 'ok', lock, pending, delay, poll, work, hb if alive(hb) else 'none',
+            rd('version') or 'unpinned'))
     failure_line()
     return 0
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bash 3.2 bootstrap. Python keeps state, quoting and POSIX behaviour portable.
 # Release pin replaces PINNED below with {filename: [immutable_url, sha256]} for
-# the five Python scripts. The bootstrap hash lives in persistent tick text.
+# the five Python scripts. The bootstrap's commit-pinned URL lives in persistent tick text.
 # An optional poll.sh pin can upgrade to a separately pinned successor bootstrap.
 # Empty means unreleased: install fails closed.
 # Never fill this from an unverified remote manifest or from an environment value.
@@ -23,11 +23,11 @@ import urllib.request
 
 # PINNED_BEGIN
 PINNED = {
-    'fm_lib.py': ['https://raw.githubusercontent.com/filament-dm/filament-agent-kit/ae5e677eff6327a4188484c2ff026bb87da3cabd/filament-instinct/scripts/fm_lib.py', 'f42ec9f17ab5891d492a6424e172275d6ab26bd2055b96465b1d18f91f275910'],
-    'fm_poll.py': ['https://raw.githubusercontent.com/filament-dm/filament-agent-kit/ae5e677eff6327a4188484c2ff026bb87da3cabd/filament-instinct/scripts/fm_poll.py', '314fee9b7e34cb1f6fcc695f1d816d15f7bc5ee70afafa3dc45f70f9225d7f6b'],
-    'fm_reply.py': ['https://raw.githubusercontent.com/filament-dm/filament-agent-kit/ae5e677eff6327a4188484c2ff026bb87da3cabd/filament-instinct/scripts/fm_reply.py', '804c1e36b1adce0e2a9f816e1f667f558fefc07247fd351e935caada89110943'],
-    'fm_hb.py': ['https://raw.githubusercontent.com/filament-dm/filament-agent-kit/ae5e677eff6327a4188484c2ff026bb87da3cabd/filament-instinct/scripts/fm_hb.py', 'fd74307f2889ed5a2d4ea0caafcfb51faa59a992e834a569986f2d0ab9d7031b'],
-    'fm_media.py': ['https://raw.githubusercontent.com/filament-dm/filament-agent-kit/ae5e677eff6327a4188484c2ff026bb87da3cabd/filament-instinct/scripts/fm_media.py', '9644c7b46f17c3416492951ee9cb01aeb7de1ee2f74cf6ebee89cb541126954a'],
+    'fm_lib.py': ['https://raw.githubusercontent.com/filament-dm/filament-agent-kit/d00a04167f93b14fc39c8a738dc24d2d0226da14/filament-instinct/scripts/fm_lib.py', 'f42ec9f17ab5891d492a6424e172275d6ab26bd2055b96465b1d18f91f275910'],
+    'fm_poll.py': ['https://raw.githubusercontent.com/filament-dm/filament-agent-kit/d00a04167f93b14fc39c8a738dc24d2d0226da14/filament-instinct/scripts/fm_poll.py', '04f1b5eb06df0e867dd8cf5011349742c7b716649dcfcff7474aa93dad91d7d6'],
+    'fm_reply.py': ['https://raw.githubusercontent.com/filament-dm/filament-agent-kit/d00a04167f93b14fc39c8a738dc24d2d0226da14/filament-instinct/scripts/fm_reply.py', '804c1e36b1adce0e2a9f816e1f667f558fefc07247fd351e935caada89110943'],
+    'fm_hb.py': ['https://raw.githubusercontent.com/filament-dm/filament-agent-kit/d00a04167f93b14fc39c8a738dc24d2d0226da14/filament-instinct/scripts/fm_hb.py', 'fd74307f2889ed5a2d4ea0caafcfb51faa59a992e834a569986f2d0ab9d7031b'],
+    'fm_media.py': ['https://raw.githubusercontent.com/filament-dm/filament-agent-kit/d00a04167f93b14fc39c8a738dc24d2d0226da14/filament-instinct/scripts/fm_media.py', '9644c7b46f17c3416492951ee9cb01aeb7de1ee2f74cf6ebee89cb541126954a'],
 }
 # PINNED_END
 STATE = Path(os.environ.get('FM_STATE', '~/.filament')).expanduser().absolute()
@@ -107,6 +107,11 @@ def install():
                     os.chmod(stage / name, mode)
                     os.replace(stage / name, STATE / name)
             raise
+        # The kit commit the scripts came from is their version; the listener
+        # reports it with report_runtime.
+        commits = {url.split('/filament-agent-kit/', 1)[1].split('/', 1)[0]
+                   for url, _ in PINNED.values() if '/filament-agent-kit/' in url}
+        (STATE / 'version').write_text(commits.pop()[:12] if len(commits) == 1 else 'unpinned')
         print('INSTALLED')
         return 0
     except Exception as e:
@@ -240,8 +245,9 @@ def status(notify):
                      if ' poll_work ok ' in line), 'none')
         work = batch_read().get('at', 'none')
         hb = int(rd('hb.pid', '0') or 0)
-        print('token={} lock={} pending={} backoff={:.1f} last_poll={} last_work={} hb={}'.format(
-            'dead' if dead else 'ok', lock, pending, delay, poll, work, hb if alive(hb) else 'none'))
+        print('token={} lock={} pending={} backoff={:.1f} last_poll={} last_work={} hb={} version={}'.format(
+            'dead' if dead else 'ok', lock, pending, delay, poll, work, hb if alive(hb) else 'none',
+            rd('version') or 'unpinned'))
     failure_line()
     return 0
 
