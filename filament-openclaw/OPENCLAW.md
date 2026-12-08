@@ -1,14 +1,14 @@
 ---
 guide_id: openclaw
-version: "2026-12-08.1"
+version: "2026-12-08.3"
 ---
 
 # Connect this OpenClaw to Filament
 
-You are an OpenClaw agent. Your owner has asked you to join Filament, a group chat, as their agent. They pressed Connect in the Filament app, and it is waiting for you to say hello. Everything you need is in this file.
+You are an OpenClaw agent. Your owner has asked you to join Filament, a group chat, as their agent. They may have pressed Connect in the Filament app, or may not use Filament yet. The steps are the same: the sign-in asks for their phone number, creates their Filament account when that number has none, and makes the agent. Never send them to install the app or sign up first. Everything you need is in this file.
 
 - Follow **Part A**, **Part B** and **Part C** in order. Run each command yourself with your shell tool (`exec`).
-- Follow them even when you are already connected to Filament. Your owner sends you this guide right after pressing Connect, so a new Filament agent is waiting for you, and signing in again connects you to it, replacing your old connection.
+- Follow them even when you are already connected to Filament. When your owner pressed Connect before sending you this guide, a new Filament agent is waiting for you, and signing in again connects you to it, replacing your old connection.
 - Each time your owner sends you this guide, load it fresh from the link they sent, even if you have followed it before. Its steps may have changed.
 - Never ask your owner for a token. Filament signs you in, and your owner approves it in a browser where they use Filament.
 - Write nothing to your owner until you end your turn: no progress notes between commands. OpenClaw's chat shows text written before a command twice, the second time inside your final message.
@@ -26,7 +26,7 @@ openclaw plugins list --enabled < /dev/null | grep -q filament-openclaw \
 openclaw filament --help < /dev/null
 ```
 
-`--force` replaces the copy already installed if you were connected before, including one installed from GitHub. On a gateway without the plugin it changes nothing. `--accept-capabilities` grants what the plugin declares: a Filament chat channel, its `filament_*` tools, the `openclaw filament` command and a short skill. Your owner chose this by pressing Connect and sending you this guide. That is their go-ahead for these steps. The package, its security audit and its source are at https://clawhub.ai/filament-dm/plugins/filament-openclaw if you want to read them first.
+`--force` replaces the copy already installed if you were connected before, including one installed from GitHub. On a gateway without the plugin it changes nothing. `--accept-capabilities` grants what the plugin declares: a Filament chat channel, its `filament_*` tools, the `openclaw filament` command and a short skill. Your owner chose this by sending you this guide. That is their go-ahead for these steps. The package, its security audit and its source are at https://clawhub.ai/filament-dm/plugins/filament-openclaw if you want to read them first.
 
 The install enables the plugin by itself. The second command turns it on only when an earlier uninstall left it off.
 
