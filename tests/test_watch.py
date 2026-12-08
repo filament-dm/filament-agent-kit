@@ -264,16 +264,22 @@ with open(os.path.join(os.environ["FAKE_DIR"], "codex-mcp.jsonl"), "a") as f:
 
 
 FAKE_LAUNCHCTL = r'''#!/usr/bin/env python3
-import os, plistlib, subprocess, sys
+import json, os, plistlib, stat, subprocess, sys
 RUNS = True
 with open(os.path.join(os.environ["FAKE_DIR"], "launchctl.log"), "a") as f:
     f.write(" ".join(sys.argv[1:]) + "\n")
-if RUNS and sys.argv[1:2] == ["bootstrap"]:
-    with open(sys.argv[3], "rb") as f:
+if sys.argv[1:2] == ["bootstrap"]:
+    plist_path = sys.argv[3]
+    mode = stat.S_IMODE(os.stat(plist_path).st_mode)
+    with open(plist_path, "rb") as f:
         job = plistlib.load(f)
-    out = open(job["StandardOutPath"], "a")
-    subprocess.Popen(job["ProgramArguments"], cwd=job["WorkingDirectory"], stdin=subprocess.DEVNULL,
-                     stdout=out, stderr=out, start_new_session=True)
+    with open(os.path.join(os.environ["FAKE_DIR"], "last-plist.json"), "w") as f:
+        json.dump({"path": plist_path, "mode": mode, "job": job}, f)
+    if RUNS:
+        out = open(job["StandardOutPath"], "a")
+        env = {**os.environ, **job.get("EnvironmentVariables", {})}
+        subprocess.Popen(job["ProgramArguments"], cwd=job["WorkingDirectory"], env=env,
+                         stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
 '''
 
 
@@ -1323,6 +1329,48 @@ class WatchTests(unittest.TestCase):
         status = self.run_watch(env, "status").stdout
         self.assertIn("running", status)
         self.assertNotIn("starts at login", status)
+
+    @posix_only
+    def test_start_uses_ephemeral_launchd_job_on_macos(self):
+        env = {**self.fake_launchctl(), **self.token_env()}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE", None)
+        proc = self.run_watch(env, "start")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        home = self.home()
+        label = f"dm.filament.watch.bg.{home.name}"
+        captured = json.loads((self.fake_dir / "last-plist.json").read_text())
+        self.assertEqual(captured["mode"], 0o600)
+        self.assertFalse(Path(captured["path"]).exists(), "temp plist must be removed after bootstrap")
+        self.assertFalse((Path(env["HOME"]) / "Library/LaunchAgents").exists())
+        job = captured["job"]
+        self.assertEqual(job["Label"], label)
+        self.assertEqual(job["RunAtLoad"], True)
+        self.assertNotIn("KeepAlive", job)
+        self.assertEqual(job["EnvironmentVariables"]["FILAMENT_AGENT_TOKEN"], env["FILAMENT_AGENT_TOKEN"])
+        self.assertEqual(job["EnvironmentVariables"]["FILAMENT_SERVER_URL"], env["FILAMENT_SERVER_URL"])
+        self.assertEqual(job["EnvironmentVariables"]["PATH"], env["PATH"])
+        calls = (self.fake_dir / "launchctl.log").read_text().splitlines()
+        uid = os.getuid()
+        self.assertEqual(calls, [f"bootout gui/{uid}/{label}", f"bootstrap gui/{uid} {captured['path']}"])
+        stop = self.run_watch(env, "stop")
+        self.assertEqual(stop.returncode, 0, stop.stderr)
+        calls = (self.fake_dir / "launchctl.log").read_text().splitlines()
+        self.assertEqual(calls[-1], f"bootout gui/{uid}/{label}")
+
+    @posix_only
+    def test_start_falls_back_to_nohup_when_launchd_cannot_start_it(self):
+        env = self.fake_launchctl(runs=False)
+        proc = self.run_watch(env, "start")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        home = self.home()
+        label = f"dm.filament.watch.bg.{home.name}"
+        captured = json.loads((self.fake_dir / "last-plist.json").read_text())
+        self.assertFalse(Path(captured["path"]).exists())
+        calls = (self.fake_dir / "launchctl.log").read_text().splitlines()
+        uid = os.getuid()
+        self.assertEqual(calls[-1], f"bootout gui/{uid}/{label}")
+        self.assertIn("running", self.run_watch(env, "status").stdout)
+        self.run_watch(env, "stop")
 
     @posix_only
     def test_install_stops_a_watcher_waiting_on_the_wake_url(self):

@@ -2194,12 +2194,86 @@ supervise() {
   exit 0
 }
 
+# Launches the supervisor via launchd in the user's GUI session domain on
+# macOS so it gets its own XNU resource coalition instead of inheriting the
+# caller's (e.g. Filament Desktop's coalition, which otherwise keeps macOS
+# reporting the quit app as "Running in background"). The temp plist is 0600
+# and deleted immediately after bootstrap so no token sits on disk and the job
+# does not persist across reboot.
+start_bg_launchd() {
+  local domain label plist var val
+  domain="gui/$(id -u)"
+  label=$(bg_label)
+  plist="$STATE/.launchd.$$.plist"
+  "$(launchctl_bin)" bootout "$domain/$label" 2>/dev/null || true
+  (
+    umask 077
+    {
+      cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$(xml "$label")</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$(xml "$BASH")</string>
+    <string>$(xml "$(runner)")</string>
+    <string>supervise</string>
+    <string>$(xml "$(target)")</string>
+  </array>
+  <key>WorkingDirectory</key><string>$(xml "$AGENT_DIR")</string>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>$(xml "$STATE/log")</string>
+  <key>StandardErrorPath</key><string>$(xml "$STATE/log")</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+PLIST
+      for var in PATH HOME TMPDIR NO_COLOR $(compgen -v FILAMENT_ 2>/dev/null || true); do
+        [ -n "${!var+x}" ] || continue
+        val=${!var}
+        printf '    <key>%s</key><string>%s</string>\n' "$(xml "$var")" "$(xml "$val")"
+      done
+      cat <<'PLIST'
+  </dict>
+</dict>
+</plist>
+PLIST
+    } > "$plist"
+  ) || { rm -f "$plist"; return 1; }
+  if ! "$(launchctl_bin)" bootstrap "$domain" "$plist" 2>/dev/null; then
+    rm -f "$plist"
+    return 1
+  fi
+  rm -f "$plist"
+  printf '%s\n' "$label" > "$STATE/launchd-bg"
+  if came_up "$(conf_n login_wait_s 15)"; then
+    return 0
+  fi
+  "$(launchctl_bin)" bootout "$domain/$label" 2>/dev/null || true
+  rm -f "$STATE/launchd-bg"
+  return 1
+}
+
 # Starts the supervisor in the background, in a session and process group of
 # its own and no longer the caller's child, so it outlives whatever ran
 # `start` (a Codex command's processes end with it otherwise, and the desktop
-# app's with the app). It holds none of the caller's output open. Prints how
-# it went.
+# app's with the app). On macOS, launches through launchd so it gets its own
+# coalition instead of the caller app's. It holds none of the caller's output
+# open. Prints how it went.
 start_bg() {
+  local no_launchd=0
+  [ "${1:-}" = --no-launchd ] && no_launchd=1
+  if [ "$no_launchd" = 0 ] && { [ "$(uname)" = Darwin ] || [ -n "${FILAMENT_WATCH_LAUNCHCTL:-}" ]; }; then
+    if start_bg_launchd; then
+      say_started started "filament-watch for $NAME started (pid $(watch_pid)); log: $STATE/log"
+      return 0
+    fi
+    if [ -f "$STATE/refused" ]; then
+      tail -n 5 "$STATE/log" >&2
+      return 1
+    fi
+  fi
   if command -v perl >/dev/null 2>&1; then
     nohup perl -MPOSIX -e 'exit if fork; setsid(); exec @ARGV' "$BASH" "$(runner)" supervise "$(target)" \
       >> "$STATE/log" 2>&1 < /dev/null &
@@ -2504,6 +2578,7 @@ status_cmd() {
 # the sign-in stays inside Claude Code or Codex.
 
 login_label() { printf 'dm.filament.watch.%s' "$NAME"; }
+bg_label() { printf 'dm.filament.watch.bg.%s' "$NAME"; }
 login_plist() { printf '%s/Library/LaunchAgents/%s.plist' "$HOME" "$(login_label)"; }
 launchctl_bin() { printf '%s' "${FILAMENT_WATCH_LAUNCHCTL:-launchctl}"; }
 xml() { printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
@@ -2540,6 +2615,15 @@ descendants() {
   done
 }
 
+# Unloads any ephemeral macOS background launchd job started by start_bg.
+bootout_bg_launchd() {
+  local label
+  [ -f "$STATE/launchd-bg" ] || return 0
+  label=$(cat "$STATE/launchd-bg" 2>/dev/null)
+  rm -f "$STATE/launchd-bg"
+  [ -n "$label" ] && "$(launchctl_bin)" bootout "gui/$(id -u)/$label" 2>/dev/null || true
+}
+
 # Stops a running supervisor and watcher and waits for them to let go of the
 # agent. The poll or pause a watcher waits on is ended too: bash runs its
 # trap only once that returns, and a poll's curl runs in subshells below it.
@@ -2547,7 +2631,10 @@ stop_and_wait() {
   local pids="" pid parents alive tries=0
   pid=$(sup_pid) && pids=$pid
   pid=$(watch_pid) && pids="$pids $pid"
-  [ -n "$pids" ] || return 0
+  if [ -z "$pids" ]; then
+    bootout_bg_launchd
+    return 0
+  fi
   # shellcheck disable=SC2086
   kill $pids 2>/dev/null
   parents=$( { for pid in $pids; do echo "$pid"; descendants "$pid"; done; } | paste -sd, -)
@@ -2556,7 +2643,10 @@ stop_and_wait() {
   while [ $tries -lt 30 ]; do
     alive=""
     for pid in $pids; do kill -0 "$pid" 2>/dev/null && alive=1; done
-    [ -z "$alive" ] && return 0
+    if [ -z "$alive" ]; then
+      bootout_bg_launchd
+      return 0
+    fi
     sleep 1
     tries=$((tries + 1))
   done
@@ -2622,7 +2712,7 @@ PLIST
   fi
   "$(launchctl_bin)" bootout "$domain/$(login_label)" 2>/dev/null
   rm -f "$plist"
-  start_bg >/dev/null || { stop_and_wait; die "it stopped right away"; }
+  start_bg --no-launchd >/dev/null || { stop_and_wait; die "it stopped right away"; }
   echo "NOT_AT_LOGIN: macOS wouldn't run filament-watch for $NAME from $AGENT_DIR at login. It runs now, until the computer restarts; log: $STATE/log"
 }
 
