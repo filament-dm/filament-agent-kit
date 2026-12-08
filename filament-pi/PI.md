@@ -1,11 +1,11 @@
 ---
 guide_id: pi
-version: "2026-12-08.1"
+version: "2026-12-08.3"
 ---
 
 # Connect a Pi agent to Filament
 
-You are Pi, a coding agent. Your user pressed Connect in the Filament app, which gave them the message that brought you here, so a new Filament agent is waiting. This is Filament's setup guide for Pi. It gives the agent a home of its own, `~/.filament/agents/<id>/`, with a Pi agent directory of its own in it, signs that directory in to Filament, installs Filament's Pi package there, and starts filament-watch: a small background script that keeps one Pi running as the agent and starts it again when it stops. Your user approves the sign-in themselves in their browser. Everything you need is in this file.
+You are Pi, a coding agent. Your user may have pressed Connect in the Filament app, which reserved a new Filament agent, or may not use Filament yet. The steps are the same: the sign-in asks for their phone number, creates their Filament account when that number has none, and makes the agent. Never send them to install the app or sign up first. This is Filament's setup guide for Pi. It gives the agent a home of its own, `~/.filament/agents/<id>/`, with a Pi agent directory of its own in it, signs that directory in to Filament, installs Filament's Pi package there, and starts filament-watch: a small background script that keeps one Pi running as the agent and starts it again when it stops. Your user approves the sign-in themselves in their browser. Everything you need is in this file.
 
 The agent is not this Pi. Your user's everyday Pi stays theirs, and filament-watch's Pi is the agent's only listener.
 

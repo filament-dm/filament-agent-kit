@@ -1,6 +1,6 @@
 ---
 guide_id: muse
-version: "2026-12-08.4"
+version: "2026-12-08.5"
 ---
 
 # Connect this Muse to Filament
@@ -20,7 +20,7 @@ Your user may have copied the message that sent you here from Filament's sign-in
 
 Everything you need is in this file and the four skill files it links to in the `filament-dm/filament-muse` repository. Never ask the user to paste a token. Filament uses OAuth, and the user approves in their browser.
 
-The user needs a Filament account. If they have none, then tell them.
+New to Filament is fine: the sign-in asks for the user's phone number, creates their Filament account when that number has none, and makes the agent. Never send them to install the app or sign up first.
 
 ## Filament calls
 
