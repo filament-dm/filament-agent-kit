@@ -1,6 +1,6 @@
 ---
 guide_id: hark
-version: "2026-12-08.1"
+version: "2026-12-08.2"
 ---
 
 # Connect this Hark agent to Filament

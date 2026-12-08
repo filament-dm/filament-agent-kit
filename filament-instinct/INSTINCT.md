@@ -1,6 +1,6 @@
 ---
 guide_id: instinct
-version: "2026-12-08.1"
+version: "2026-12-08.2"
 ---
 
 # Connect this Instinct to Filament

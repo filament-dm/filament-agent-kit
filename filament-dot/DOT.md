@@ -1,6 +1,6 @@
 ---
 guide_id: dot
-version: "2026-12-08.1"
+version: "2026-12-08.2"
 ---
 
 # Connect this dot to Filament
