@@ -766,7 +766,18 @@ class WatchTests(unittest.TestCase):
         proc = self.run_watch(env)
         self.assertIn("no claude command found", proc.stderr)
 
-    def test_someone_else_gets_only_filament_tools(self):
+    def test_someone_else_runs_in_auto_by_default(self):
+        item = message_item("$e1", principal=False, backchannel=False)
+        self.server.batches = [{"result": {"work": [item], "cursor": "c1"}}]
+        self.run_watch(self.token_env())
+        args = self.claude_calls("work")[0]
+        self.assertEqual(self.value(args, "--permission-mode"), "auto")
+        self.assertNotIn("--tools", args)
+        self.assertIn("Mode: others. ", self.value(args, "-p"))
+        self.assertIn("judgment", self.value(args, "-p"))
+
+    def test_filament_only_gives_someone_else_only_filament_tools(self):
+        self.conf.write_text(self.conf.read_text() + "others_permission=filament-only\n")
         item = message_item("$e1", principal=False, backchannel=False)
         self.server.batches = [{"result": {"work": [item], "cursor": "c1"}}]
         self.run_watch(self.token_env())
@@ -774,7 +785,7 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(self.value(args, "--permission-mode"), "dontAsk")
         self.assertEqual(self.value(args, "--tools"), "")
         self.assertEqual(self.value(args, "--allowedTools"), "mcp__filament-tester")
-        self.assertIn("Mode: restricted", self.value(args, "-p"))
+        self.assertIn("Mode: others, filament-only", self.value(args, "-p"))
 
     def test_the_same_conversation_resumes_its_session(self):
         self.server.batches = [
@@ -814,14 +825,13 @@ class WatchTests(unittest.TestCase):
         # The owner's next turn picks their own session back up.
         self.assertEqual(self.value(owner_again, "--resume"), self.value(owner, "--session-id"))
 
-    def test_a_batch_mixing_in_someone_else_runs_restricted(self):
+    def test_a_batch_mixing_in_someone_else_runs_as_others(self):
         item = message_item("$e1")
         item["messages"].insert(0, {"event_id": "$x", "body": "hi", "is_from_principal": False})
         self.server.batches = [{"result": {"work": [item], "cursor": "c1"}}]
         self.run_watch(self.token_env())
         args = self.claude_calls("work")[0]
-        self.assertEqual(self.value(args, "--permission-mode"), "dontAsk", self.log)
-        self.assertIn("Mode: restricted", self.value(args, "-p"))
+        self.assertIn("Mode: others", self.value(args, "-p"), self.log)
 
     def test_a_first_session_stopped_partway_runs_again(self):
         (self.agents / "tester.md").unlink()
