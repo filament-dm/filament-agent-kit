@@ -249,9 +249,15 @@ folder's `CLAUDE.md` and `AGENTS.md`.
   it with `ListAgents` and delivers it with `SendMessage`; for Codex,
   `codex queue`. When that fails, the work waits and starts the next session
   in that conversation.
-- **Modes.** Work whose newest message is from the agent's owner runs with
-  every tool (`--permission-mode auto` for Claude Code). Anyone else's runs
-  with only the agent's Filament tools.
+- **Modes.** Work in which every message is from the agent's owner runs as
+  `principal`; anything else runs as `others`, in a session of its own. Both
+  get every tool by default (`--permission-mode auto` for Claude Code, the
+  `workspace-write` sandbox for Codex), and the `others` prompt asks the
+  agent to use its judgment about what it reads, shares or does for someone
+  else. `others_permission=filament-only` makes that a hard rule: everyone
+  else's work then runs with only the agent's Filament tools (Codex:
+  `read-only`). Pi runs one process for all work, so both settings leave it
+  alone.
 - **The session's instructions** are `event_text` in the script: how this
   setup works, plus the kit's shared rules for answering
   (`shared/agent-work.md`, kept in sync by `scripts/shared.py`), so the
@@ -274,6 +280,7 @@ folder's `CLAUDE.md` and `AGENTS.md`.
 | `model` | the engine's own | model for work sessions |
 | `fetch_model` | `haiku` | model for fetch and steering sessions (Claude Code) |
 | `principal_permission` | `auto` | Claude Code permission mode for the owner's work |
+| `others_permission` | `auto` | Claude Code permission mode for everyone else's work; `filament-only` limits it to the agent's Filament tools (Claude Code and Codex) |
 | `max_parallel` | `3` | work sessions at once |
 | `timeout_s` | `1800` | a work session is stopped after this |
 | `session_idle_s` | `3600` | idle time before a conversation starts afresh |
