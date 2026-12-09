@@ -125,6 +125,6 @@ descriptions.
 
 **Timed work**
 
-- `schedule_wake`: have Filament wake you at set times (every N minutes, once, or on chosen days at a clock time) to do something your user asked for, since you may not be running in between.
+- `schedule_wake`: have Filament wake you at set times (every N minutes, once, or on chosen days at a clock time, optionally until a time or for a number of runs) to do something your user asked for, since you may not be running in between. With a `wake_id` it changes that wake.
 - `list_scheduled_wakes` and `cancel_scheduled_wake`: see your scheduled wakes, or stop one.
 <!-- tool-list:end -->

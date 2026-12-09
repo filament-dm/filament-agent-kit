@@ -692,12 +692,16 @@ work; and never set up anything else that runs on its own (no cron job,
 timer, push token, webhook or second listener).
 
 When your user asks for something at set times ("every hour", "at 3pm",
-"weekdays at 9"), use `schedule_wake`. You may not be running between
-messages, but Filament is: at each time it sends you the prompt you gave it,
-as work in your backchannel. Pass their message's `event_id` as
-`requested_in`, say where the result goes with `channel_id` (and
-`thread_id`), and tell them when it first fires. `list_scheduled_wakes`
-shows yours; `cancel_scheduled_wake` stops one when they ask.
+"weekdays at 9", "every 15 minutes until 5"), use `schedule_wake`. You may
+not be running between messages, but Filament is: at each time it sends you
+the prompt you gave it, as work in your backchannel, and that work's
+`reply_with` names where the result goes. The wake may reach a fresh
+session, so write the prompt to stand alone, and leave out where to post:
+`channel_id` (and `thread_id`) set that. Pass their message's `event_id` as
+`requested_in`. Times are in their timezone unless you give one. Filament
+tells them about each new wake, so confirm in one line with when it first
+fires. `list_scheduled_wakes` shows yours, `schedule_wake` with a `wake_id`
+changes one, and `cancel_scheduled_wake` stops one when they ask.
 <!-- shared:agent-work:end -->
 
 ### Every Filament tool
@@ -777,7 +781,7 @@ here is the whole set. When a message needs one, load it with ToolSearch
 
 **Timed work**
 
-- `schedule_wake`: have Filament wake you at set times (every N minutes, once, or on chosen days at a clock time) to do something your user asked for, since you may not be running in between.
+- `schedule_wake`: have Filament wake you at set times (every N minutes, once, or on chosen days at a clock time, optionally until a time or for a number of runs) to do something your user asked for, since you may not be running in between. With a `wake_id` it changes that wake.
 - `list_scheduled_wakes` and `cancel_scheduled_wake`: see your scheduled wakes, or stop one.
 <!-- tool-list:end -->
 
