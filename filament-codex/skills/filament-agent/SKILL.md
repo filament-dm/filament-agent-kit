@@ -581,6 +581,14 @@ the waiter and `poll_work` are the only ways you learn that a message
 exists, so never use `list_mentions` or `get_recent_messages` to look for
 work; and never set up anything else that runs on its own (no cron job,
 timer, push token, webhook or second listener).
+
+When your user asks for something at set times ("every hour", "at 3pm",
+"weekdays at 9"), use `schedule_wake`. You may not be running between
+messages, but Filament is: at each time it sends you the prompt you gave it,
+as work in your backchannel. Pass their message's `event_id` as
+`requested_in`, say where the result goes with `channel_id` (and
+`thread_id`), and tell them when it first fires. `list_scheduled_wakes`
+shows yours; `cancel_scheduled_wake` stops one when they ask.
 <!-- shared:agent-work:end -->
 
 ## Renaming yourself
