@@ -265,15 +265,20 @@ with open(os.path.join(os.environ["FAKE_DIR"], "codex-mcp.jsonl"), "a") as f:
 
 
 FAKE_LAUNCHCTL = r'''#!/usr/bin/env python3
-import os, plistlib, subprocess, sys
+import json, os, plistlib, stat, subprocess, sys
 RUNS = True
 with open(os.path.join(os.environ["FAKE_DIR"], "launchctl.log"), "a") as f:
     f.write(" ".join(sys.argv[1:]) + "\n")
+if sys.argv[1:2] == ["bootstrap"] and os.environ.get("FAKE_LAUNCHCTL_FAILS"):
+    sys.exit(5)
 if RUNS and sys.argv[1:2] == ["bootstrap"]:
     with open(sys.argv[3], "rb") as f:
         job = plistlib.load(f)
+    with open(os.path.join(os.environ["FAKE_DIR"], "last-job.json"), "w") as f:
+        json.dump({"path": sys.argv[3], "mode": stat.S_IMODE(os.stat(sys.argv[3]).st_mode), "job": job}, f)
     out = open(job["StandardOutPath"], "a")
-    subprocess.Popen(job["ProgramArguments"], cwd=job["WorkingDirectory"], stdin=subprocess.DEVNULL,
+    env = {**os.environ, **job.get("EnvironmentVariables", {})}
+    subprocess.Popen(job["ProgramArguments"], cwd=job["WorkingDirectory"], env=env, stdin=subprocess.DEVNULL,
                      stdout=out, stderr=out, start_new_session=True)
 '''
 
@@ -493,6 +498,9 @@ class WatchTests(unittest.TestCase):
             "FILAMENT_WATCH_CLAUDE": str(self.claude),
             "FILAMENT_WATCH_EXIT_IDLE": "1",
             "FAKE_DIR": str(self.fake_dir),
+            # On a Mac, start would hand the supervisor to the real launchd:
+            # a launchctl that fails sends it down the plain path instead.
+            "FILAMENT_WATCH_LAUNCHCTL": "false",
             **windows_env(base),
         }
 
@@ -1529,6 +1537,53 @@ class WatchTests(unittest.TestCase):
         self.assertNotIn("starts at login", status)
 
     @posix_only
+    def test_on_macos_start_hands_the_supervisor_to_a_launchd_job_of_its_own(self):
+        env = {**self.fake_launchctl(), "FILAMENT_AGENT_TOKEN": "fmcp_testtoken",
+               "FILAMENT_SERVER_URL": f"{self.server.url}/mcp", "ANTHROPIC_API_KEY": "sk-ant-test"}
+        proc = self.start_watch(env, "--json")
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["result"], "started", proc.stdout + proc.stderr)
+        home = self.home()
+        label = f"dm.filament.watch.bg.{home.name}"
+        state = home / ".filament-watch"
+        uid = os.getuid()
+        calls = (self.fake_dir / "launchctl.log").read_text().splitlines()
+        self.assertEqual(calls[0], f"bootout gui/{uid}/{label}")
+        self.assertTrue(calls[1].startswith(f"bootstrap gui/{uid} {state}/"), calls)
+        job = json.loads((self.fake_dir / "last-job.json").read_text())
+        # Written for launchd alone, and gone once it has the job: the token
+        # it carries isn't left on disk.
+        self.assertEqual(job["mode"], 0o600)
+        self.assertFalse(Path(job["path"]).exists())
+        self.assertEqual(job["job"]["Label"], label)
+        self.assertEqual(job["job"]["ProgramArguments"][2:], ["supervise", str(home)])
+        self.assertNotIn("KeepAlive", job["job"])
+        # It carries the rest of the caller's environment too: the agent's CLI
+        # finds itself and its keys through it.
+        passed = job["job"]["EnvironmentVariables"]
+        self.assertEqual(passed["FILAMENT_AGENT_TOKEN"], "fmcp_testtoken")
+        self.assertEqual(passed["ANTHROPIC_API_KEY"], "sk-ant-test")
+        self.assertEqual(passed["PATH"], env["PATH"])
+        # Not a login item: nothing goes in LaunchAgents.
+        self.assertFalse((Path(env["HOME"]) / "Library/LaunchAgents").exists())
+        self.assertEqual((state / "bg-label").read_text(), f"{label}\n")
+        # Stopped, the job leaves launchd too.
+        self.assertIn("stopped", self.run_watch(env, "stop").stdout)
+        calls = (self.fake_dir / "launchctl.log").read_text().splitlines()
+        self.assertEqual(calls[-1], f"bootout gui/{uid}/{label}")
+        self.assertFalse((state / "bg-label").exists())
+
+    @posix_only
+    def test_where_launchd_wont_take_it_start_runs_it_as_before(self):
+        env = {**self.fake_launchctl(), "FAKE_LAUNCHCTL_FAILS": "1"}
+        proc = self.start_watch(env, "--json")
+        self.assertEqual(json.loads(proc.stdout)["result"], "started", proc.stdout + proc.stderr)
+        self.assertFalse((self.home() / ".filament-watch/bg-label").exists())
+        self.assertFalse(list((self.home() / ".filament-watch").glob(".bg.*.plist")))
+        self.assertIn("running", self.run_watch(env, "status").stdout)
+        self.assertIn("stopped", self.run_watch(env, "stop").stdout)
+
+    @posix_only
     def test_install_stops_a_watcher_waiting_on_the_wake_url(self):
         env = self.fake_launchctl()
         fetch = self.fake_dir / "fetch"
@@ -2058,7 +2113,7 @@ class WatchTests(unittest.TestCase):
         copy = listing / "filament-watch/filament-watch"
         copy.parent.mkdir()
         shutil.copy(SCRIPT, copy)
-        env = {**self.desktop_env(), "FILAMENT_WATCH_DESKTOP": "1"}
+        env = self.desktop_env()
         env.pop("FILAMENT_AGENT_TOKEN")
         env.pop("FILAMENT_SERVER_URL")
         run = lambda *args: subprocess.run([BASH, str(copy), *args], env=env, cwd="/", capture_output=True,
@@ -2123,16 +2178,17 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(json.loads(again.stdout)["result"], "already_running", again.stdout + again.stderr)
 
     @posix_only
-    def test_start_leaves_an_agent_the_desktop_app_runs_to_it(self):
-        listing = app_data(self.env["HOME"]) / "electron-app"
-        listing.mkdir(parents=True)
-        (listing / "local-agent-sessions.json").write_text(json.dumps(
-            [{"dir": str(self.folder), "runtime": "claude"}]))
-        proc = self.run_watch(self.env, "start")
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("desktop app runs", proc.stdout)
-        self.assertTrue((self.agents / "tester.md").exists())
-        self.assertFalse((self.state / "lock").exists())
+    def test_start_starts_an_agent_the_desktop_app_lists_like_any_other(self):
+        self.list_in_desktop_app()
+        env = self.desktop_env()
+        env.pop("FILAMENT_AGENT_TOKEN")
+        env.pop("FILAMENT_SERVER_URL")
+        proc = self.start_watch(env, "--json")
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["result"], "started", proc.stdout + proc.stderr)
+        # Moved into its home on the way, as any older agent's start does.
+        self.assertFalse((self.agents / "tester.md").exists())
+        self.assertEqual(norm(out["home"]), norm(self.home()))
 
 
     @posix_only
@@ -2157,7 +2213,7 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(norm(again["home"]), norm(home))
 
     @posix_only
-    def test_migrate_with_no_path_moves_every_older_agent_but_the_desktop_apps(self):
+    def test_migrate_with_no_path_moves_every_older_agent(self):
         other = self.folder.parent / "Other"
         other.mkdir()
         (other / "filament-watch.conf").write_text("agent=other\nserver=filament-other\nengine=claude\n")
@@ -2170,14 +2226,8 @@ class WatchTests(unittest.TestCase):
                               cwd=self.folder, capture_output=True, text=True, timeout=60 * SLOW)
         results = {r["dir"]: r for r in map(json.loads, proc.stdout.splitlines())}
         self.assertEqual(results[str(self.folder)]["result"], "moved", proc.stdout + proc.stderr)
-        self.assertEqual(results[str(other)]["result"], "desktop_app")
-        self.assertEqual(self.home().name, results[str(self.folder)]["agent"])
-        self.assertTrue((self.agents / "other.md").exists())
-        # The desktop app moves its own, giving its token or saying it is the app.
-        app = subprocess.run([BASH, str(self.canonical()), "migrate", "--json", str(other)],
-                             env={**self.env, "FILAMENT_WATCH_DESKTOP": "1"},
-                             capture_output=True, text=True, timeout=60 * SLOW)
-        self.assertEqual(json.loads(app.stdout)["result"], "moved", app.stdout + app.stderr)
+        self.assertEqual(results[str(other)]["result"], "moved", proc.stdout + proc.stderr)
+        self.assertFalse((self.agents / "tester.md").exists())
         self.assertFalse((self.agents / "other.md").exists())
 
     def run_in_folder(self, env):
@@ -2262,6 +2312,7 @@ class PiTests(unittest.TestCase):
             "FILAMENT_WATCH_PI": str(pi),
             "FILAMENT_WATCH_PI_RESTART_S": "1",
             "FAKE_DIR": str(self.fake_dir),
+            "FILAMENT_WATCH_LAUNCHCTL": "false",
             **windows_env(base),
         }
 
@@ -2506,8 +2557,7 @@ class PiTests(unittest.TestCase):
     @posix_only
     def test_migrate_moves_the_desktop_apps_older_pi_agent(self):
         self.desktop_pi()
-        proc = subprocess.run([BASH, str(self.watch), "migrate", "--json"],
-                              env={**self.env, "FILAMENT_WATCH_DESKTOP": "1"},
+        proc = subprocess.run([BASH, str(self.watch), "migrate", "--json"], env=self.env,
                               capture_output=True, text=True, timeout=30 * SLOW)
         out = json.loads(proc.stdout)
         self.assertEqual(out["result"], "moved", proc.stdout + proc.stderr)
