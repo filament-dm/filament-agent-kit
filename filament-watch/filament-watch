@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-09.1"
+WATCH_VERSION="2026-12-09.2"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -2229,10 +2229,19 @@ start_bg_launchd() {
   <key>EnvironmentVariables</key>
   <dict>
 PLIST
-      for var in PATH HOME TMPDIR NO_COLOR $(compgen -v FILAMENT_ 2>/dev/null || true); do
+      for var in $(compgen -e 2>/dev/null || true); do
         [ -n "${!var+x}" ] || continue
+        case $var in
+          "" | _ | SHLVL | PWD | OLDPWD) continue ;;
+        esac
         val=${!var}
-        printf '    <key>%s</key><string>%s</string>\n' "$(xml "$var")" "$(xml "$val")"
+        # Skip values with XML 1.0 illegal control characters (0x00-0x08, 0x0B, 0x0C, 0x0E-0x1F).
+        case $val in
+          *[$'\001'-$'\010'$'\013'$'\014'$'\016'-$'\037']*) continue ;;
+        esac
+        val=$(xml "$val")
+        val=${val//$'\r'/&#13;}
+        printf '    <key>%s</key><string>%s</string>\n' "$(xml "$var")" "$val"
       done
       cat <<'PLIST'
   </dict>

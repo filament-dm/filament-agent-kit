@@ -1332,7 +1332,7 @@ class WatchTests(unittest.TestCase):
 
     @posix_only
     def test_start_uses_ephemeral_launchd_job_on_macos(self):
-        env = {**self.fake_launchctl(), **self.token_env()}
+        env = {**self.fake_launchctl(), **self.token_env(), "ANTHROPIC_API_KEY": "sk-ant-test"}
         env.pop("FILAMENT_WATCH_EXIT_IDLE", None)
         proc = self.run_watch(env, "start")
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -1348,6 +1348,7 @@ class WatchTests(unittest.TestCase):
         self.assertNotIn("KeepAlive", job)
         self.assertEqual(job["EnvironmentVariables"]["FILAMENT_AGENT_TOKEN"], env["FILAMENT_AGENT_TOKEN"])
         self.assertEqual(job["EnvironmentVariables"]["FILAMENT_SERVER_URL"], env["FILAMENT_SERVER_URL"])
+        self.assertEqual(job["EnvironmentVariables"]["ANTHROPIC_API_KEY"], "sk-ant-test")
         self.assertEqual(job["EnvironmentVariables"]["PATH"], env["PATH"])
         calls = (self.fake_dir / "launchctl.log").read_text().splitlines()
         uid = os.getuid()
