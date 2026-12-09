@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-08.1"
+WATCH_VERSION="2026-12-09.1"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
