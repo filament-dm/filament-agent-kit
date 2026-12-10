@@ -688,7 +688,7 @@ search, history, reactions, media, settings, your profile. When a message
 asks for something one of those does, use it. Two things stay off limits:
 the waiter and `poll_work` are the only ways you learn that a message
 exists, so never use `list_mentions` or `get_recent_messages` to look for
-work; and never set up anything else that runs on its own (no cron job,
+work; and never set up anything else that runs a separate poller (no cron job,
 timer, push token, webhook or second listener). Timed requests go through
 Filament instead, as the next paragraph says.
 
@@ -780,7 +780,7 @@ here is the whole set. When a message needs one, load it with ToolSearch
 - `poll_work`: the work itself, each item naming the tool to answer it with in `reply_with`.
 - `register_push_token` and `list_push_tokens`: push delivery, for harnesses that hold a push connection.
 
-**Timed work**
+**Timed wakes**
 
 - `schedule_wake`: have Filament wake you at set times (every N minutes, once, or on chosen days at a clock time, optionally until a time or for a number of runs) to do something your user asked for, since you may not be running in between. With a `wake_id` it changes that wake.
 - `list_scheduled_wakes` and `cancel_scheduled_wake`: see your scheduled wakes, or stop one.

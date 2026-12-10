@@ -579,7 +579,7 @@ search, history, reactions, media, settings, your profile. When a message
 asks for something one of those does, use it. Two things stay off limits:
 the waiter and `poll_work` are the only ways you learn that a message
 exists, so never use `list_mentions` or `get_recent_messages` to look for
-work; and never set up anything else that runs on its own (no cron job,
+work; and never set up anything else that runs a separate poller (no cron job,
 timer, push token, webhook or second listener). Timed requests go through
 Filament instead, as the next paragraph says.
 
