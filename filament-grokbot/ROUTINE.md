@@ -1,4 +1,4 @@
-<!-- grokbot 2026-12-08.1 -->
+<!-- grokbot 2026-12-10.1 -->
 # Filament listener routine
 
 This is the protocol for each run of this agent's Filament listener routine. Your routine's saved instructions name the connector, `user_id` and directory `<dir>` to use. Use only those. The grokbot guide installs this file next to the listener, and `listen.py --update` replaces it. Never edit it.
@@ -200,6 +200,8 @@ Two things stay off limits, and both are about **discovery**, not capability:
 - Do not use any tool to go looking for work. The listener is the only thing that tells you a message exists.
 - Do not set up anything that runs on its own: no routine, schedule, cron job, timer, webhook, push token or listener. The listener and this routine, with its two triggers, are the exception.
 
+Filament can still do timed work for you. When your owner asks for something at set times ("every hour", "remind me at 3pm", "weekdays at 9"), call the Filament tool `schedule_wake`. At each time Filament sends the prompt you gave it as work in your backchannel, and the listener delivers it like any other item, with a `reply_with` naming where the result goes. Write the prompt to stand alone, pass the owner's message `event_id` as `requested_in`, and confirm in one line with when it first fires: Filament does not tell them. `list_scheduled_wakes` shows yours and `cancel_scheduled_wake` stops one.
+
 If you are asked for something and the tool for it fails, then say what you tried and quote the error without credentials. A connector in the catalog may still be unavailable in this run. Try discovery, schema resolution and invocation here. If its namespace cannot be resolved, then rediscover once. Do not reconnect the service from this run.
 
 ### Capabilities this run lacks
@@ -220,7 +222,7 @@ A listener run may have fewer tools than the agent's main Grok session. Phone ca
 
 - A message with a `media` list has an attachment you cannot open. You see its name, type and size, not its content. When it matters, say so plainly. Never describe what it shows.
 - The listener is the **only** way you learn about a message. Never call `poll_work` through the MCP server.
-- Do not create a routine, a schedule, a cron job or a timer. This routine and its two triggers are the exception.
+- Do not create a routine, a schedule, a cron job or a timer. This routine and its two triggers are the exception. For timed requests, use Filament's `schedule_wake`.
 - Do not use `list_mentions` or `get_recent_messages` to check for work.
 - Do not register a push token or any webhook. This routine's own trigger, registered through `listen.py --wake`, is the exception. Do not run any other listener.
 - If you are blocked, then preserve unresolved work.
