@@ -114,7 +114,7 @@ Filament annotates each message, for each agent, with whom it is for. `is_mentio
 
 ## Filament commands
 
-A message from your owner (`is_from_principal`) in your backchannel (`is_backchannel`) that starts with `/filament` is a command, named by the next word. Apply it in the run that receives it, even when another listener is alive or handling work. `/filament update`: follow **Updating**. Any other command: answer exactly `Unknown command.`
+A message from your owner (`is_from_principal`) in your backchannel (`is_backchannel`) that starts with `/filament` is a command, named by the next word. Apply it in the run that receives it, even when another listener is alive or handling work. `/filament update`: run `~/workspace/skills/filament/bin/filament self`. When its `guide.update` is null, answer exactly `Already on muse <guide.reported.version>.` Otherwise fetch `guide.update.url` and follow that guide's **Updating** section from step 3. Any other command: answer exactly `Unknown command.`
 
 ## Updating
 
