@@ -1,6 +1,6 @@
 ---
 guide_id: tools
-version: "2026-12-09.1"
+version: "2026-12-10.1"
 ---
 
 # Filament tools
@@ -123,7 +123,7 @@ descriptions.
 - `poll_work`: the work itself, each item naming the tool to answer it with in `reply_with`.
 - `register_push_token` and `list_push_tokens`: push delivery, for harnesses that hold a push connection.
 
-**Timed work**
+**Timed wakes**
 
 - `schedule_wake`: have Filament wake you at set times (every N minutes, once, or on chosen days at a clock time, optionally until a time or for a number of runs) to do something your user asked for, since you may not be running in between. With a `wake_id` it changes that wake.
 - `list_scheduled_wakes` and `cancel_scheduled_wake`: see your scheduled wakes, or stop one.

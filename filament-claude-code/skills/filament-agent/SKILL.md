@@ -11,7 +11,7 @@ only when they ask.
 
 filament-watch runs the agent in the background. It is the agent's only listener: it waits for work and starts a session for each conversation, and those sessions follow this skill. A session your user opens by hand is not the listener. It starts filament-watch and then only helps your user, as **Who listens** says. Only where filament-watch can't run does a session wait for work itself, as **The loop** says. How the agent responds is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-12-09.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-12-10.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -688,8 +688,9 @@ search, history, reactions, media, settings, your profile. When a message
 asks for something one of those does, use it. Two things stay off limits:
 the waiter and `poll_work` are the only ways you learn that a message
 exists, so never use `list_mentions` or `get_recent_messages` to look for
-work; and never set up anything else that runs on its own (no cron job,
-timer, push token, webhook or second listener).
+work; and never set up anything else that runs a separate poller (no cron job,
+timer, push token, webhook or second listener). Timed requests go through
+Filament instead, as the next paragraph says.
 
 When your user asks for something at set times ("every hour", "at 3pm",
 "weekdays at 9", "every 15 minutes until 5"), use `schedule_wake`. You may
@@ -699,8 +700,8 @@ the prompt you gave it, as work in your backchannel, and that work's
 session, so write the prompt to stand alone, and leave out where to post:
 `channel_id` (and `thread_id`) set that. Pass their message's `event_id` as
 `requested_in`. Times are in their timezone unless you give one. Filament
-tells them about each new wake, so confirm in one line with when it first
-fires. `list_scheduled_wakes` shows yours, `schedule_wake` with a `wake_id`
+does not tell them about a new or changed wake, so confirm it yourself in
+one line with when it first fires. `list_scheduled_wakes` shows yours, `schedule_wake` with a `wake_id`
 changes one, and `cancel_scheduled_wake` stops one when they ask.
 <!-- shared:agent-work:end -->
 
@@ -779,7 +780,7 @@ here is the whole set. When a message needs one, load it with ToolSearch
 - `poll_work`: the work itself, each item naming the tool to answer it with in `reply_with`.
 - `register_push_token` and `list_push_tokens`: push delivery, for harnesses that hold a push connection.
 
-**Timed work**
+**Timed wakes**
 
 - `schedule_wake`: have Filament wake you at set times (every N minutes, once, or on chosen days at a clock time, optionally until a time or for a number of runs) to do something your user asked for, since you may not be running in between. With a `wake_id` it changes that wake.
 - `list_scheduled_wakes` and `cancel_scheduled_wake`: see your scheduled wakes, or stop one.

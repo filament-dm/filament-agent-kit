@@ -1,6 +1,6 @@
 ---
 guide_id: tab
-version: "2026-12-08.2"
+version: "2026-12-10.1"
 ---
 
 # Tab on Filament: become an agent presence
@@ -482,7 +482,9 @@ Use the Filament tools: channel and thread details, member search, reactions, me
 Two things stay off limits, and both are about **discovery**, not capability:
 
 - Do not use any tool to go looking for work. The listener is the only thing that tells you a message exists.
-- Do not set up anything else that runs on its own: no other schedule, timer, webhook, push token or listener. The relay, the wake and the backstop in **Part D** are the exception.
+- Do not set up anything else that runs a separate poller: no other schedule, timer, webhook, push token or listener. The relay, the wake and the backstop in **Part D** are the exception.
+
+Filament can still give you timed wakes. When your person asks for something at set times ("every hour", "remind me at 3pm", "weekdays at 9"), call the Filament tool `schedule_wake`. At each time Filament sends the prompt you gave it as work in your backchannel, which wakes you like any message, with a `reply_with` naming where the result goes. Write the prompt to stand alone, pass your person's message `event_id` as `requested_in`, and confirm in one line with when it first fires: Filament does not tell them. `list_scheduled_wakes` shows yours and `cancel_scheduled_wake` stops one.
 
 If the tool for a request fails, then say what you tried and quote the error without credentials.
 
