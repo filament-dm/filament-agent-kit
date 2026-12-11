@@ -143,7 +143,7 @@ from pathlib import Path
 args = sys.argv[1:]
 fake = Path(os.environ["FAKE_DIR"])
 with open(fake / "calls.jsonl", "a") as f:
-    f.write(json.dumps({"args": args, "token": "FILAMENT_AGENT_TOKEN" in os.environ}) + "\n")
+    f.write(json.dumps({"args": args, "token": "FILAMENT_AGENT_TOKEN" in os.environ, "t": time.time()}) + "\n")
 
 def value(flag):
     return args[args.index(flag) + 1] if flag in args else None
@@ -206,6 +206,7 @@ elif value("--output-format") == "stream-json":
         {"type": "tool_result", "content": [{"type": "text", "text": text}]}]}}))
     print(json.dumps({"type": "result", "is_error": False}))
 elif "steering dispatcher" in prompt:
+    time.sleep(float(os.environ.get("FAKE_DISPATCH_SECONDS", "0")))
     print(os.environ.get("FAKE_DISPATCH", "DELIVERED"))
 else:
     time.sleep(float(os.environ.get("FAKE_WORK_SECONDS", "0.3")))
@@ -316,6 +317,7 @@ class FakeFilament:
         # The device grant: token polls answered pending before the approval
         # (None: never approved), or an error that ends the sign-in.
         self.pending_polls = 1
+        self.unacked = None
         self.device_error = None
         self.registered = []
         self.token_polls = []
@@ -329,13 +331,21 @@ class FakeFilament:
         return len(list(done.iterdir())) if done.is_dir() else 0
 
     def next_batch(self, cursor):
+        # Work handed out stays the next poll's until a poll passes its cursor,
+        # as on the server: a poll the watcher gave up never loses it.
+        if self.unacked is not None and cursor != self.unacked.get("cursor"):
+            return self.unacked
+        self.unacked = None
         # A batch with `hold` keeps the poll waiting, as a long poll does.
         deadline = time.time() + 10
         while (self.batches and self.batches[0].get("hold") and time.time() < deadline
                and self.finished_sessions() < self.batches[0].get("after_sessions", 0)):
             time.sleep(0.05)
         if self.batches and self.finished_sessions() >= self.batches[0].get("after_sessions", 0):
-            return self.batches.pop(0)["result"]
+            result = self.batches.pop(0)["result"]
+            if result.get("work"):
+                self.unacked = result
+            return result
         return {"work": [], "cursor": cursor}
 
     def _handler(self):
@@ -1082,6 +1092,37 @@ class WatchTests(unittest.TestCase):
         first, second = self.claude_calls("work")
         self.assertIn("$e2", self.value(second, "-p"))
         self.assertEqual(self.value(second, "--resume"), self.value(first, "--session-id"))
+
+    def test_work_that_arrives_during_a_steer_goes_in_the_next_one(self):
+        env = {**self.token_env(), "FAKE_WORK_SECONDS": str(4 * SLOW), "FAKE_DISPATCH_SECONDS": str(1.5 * SLOW)}
+        self.server.batches = [
+            {"result": {"work": [message_item("$e1")], "cursor": "c1"}},
+            {"result": {"work": [message_item("$e2")], "cursor": "c2"}},
+            {"result": {"work": [message_item("$e3")], "cursor": "c3"}},
+        ]
+        self.run_watch(env)
+        self.assertEqual(len(self.claude_calls("work")), 1, self.log)
+        first, second = self.claude_calls("dispatcher")
+        self.assertIn("$e2", self.value(first, "-p"))
+        self.assertIn("$e3", self.value(second, "-p"))
+        self.assertNotIn("$e2", self.value(second, "-p"))
+
+    def test_queued_work_starts_when_its_session_ends_not_when_the_poll_does(self):
+        # The run that ends wakes the watcher, which gives up the long poll.
+        env = {**self.token_env(), "FAKE_WORK_SECONDS": "2", "FAKE_DISPATCH": "NOSIBLING"}
+        self.server.batches = [
+            {"result": {"work": [message_item("$e1")], "cursor": "c1"}},
+            {"result": {"work": [message_item("$e2")], "cursor": "c2"}},
+            {"hold": True, "after_sessions": 99, "result": {"work": [], "cursor": "c2"}},
+        ]
+        self.run_watch(env)
+        self.assertEqual(len(self.claude_calls("work")), 2, self.log)
+        calls = [json.loads(line) for line in (self.fake_dir / "calls.jsonl").read_text().splitlines()]
+        second_start = [c["t"] for c in calls if "-p" in c["args"] and "stream-json" not in c["args"]
+                        and "steering dispatcher" not in c["args"][c["args"].index("-p") + 1]][1]
+        first_end = min(float(p.name) for p in (self.fake_dir / "done").iterdir())
+        # The poll held for 10 s; the queued work didn't wait it out.
+        self.assertLess(second_start - first_end, 3, self.log)
 
     def test_reactions_are_skipped_by_default(self):
         reaction = {"kind": "reaction", "channel_id": "!room:x", "thread_id": None,
