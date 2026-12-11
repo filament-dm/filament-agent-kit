@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-10.1"
+WATCH_VERSION="2026-12-11.1"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -2210,9 +2210,16 @@ supervise() {
 # Starts the supervisor in the background, in a session and process group of
 # its own and no longer the caller's child, so it outlives whatever ran
 # `start` (a Codex command's processes end with it otherwise, and the desktop
-# app's with the app). It holds none of the caller's output open. Prints how
-# it went.
+# app's with the app). It holds none of the caller's output open. On macOS
+# launchd starts it, unless given --no-launchd. Prints how it went.
 start_bg() {
+  if [ "${1:-}" != --no-launchd ] && { [ "$(uname)" = Darwin ] || [ -n "${FILAMENT_WATCH_LAUNCHCTL:-}" ]; }; then
+    if start_bg_launchd; then
+      say_started started "filament-watch for $NAME started (pid $(watch_pid)); log: $STATE/log"
+      return 0
+    fi
+    [ -f "$STATE/refused" ] && { tail -n 5 "$STATE/log" >&2; return 1; }
+  fi
   if command -v perl >/dev/null 2>&1; then
     nohup perl -MPOSIX -e 'exit if fork; setsid(); exec @ARGV' "$BASH" "$(runner)" supervise "$(target)" \
       >> "$STATE/log" 2>&1 < /dev/null &
@@ -2227,6 +2234,73 @@ start_bg() {
   fi
   tail -n 5 "$STATE/log" >&2
   return 1
+}
+
+# The label of the launchd job start_bg starts: the agent's id, which no
+# other agent here has.
+bg_label() { printf 'dm.filament.watch.bg.%s' "$NAME"; }
+
+# Starts the supervisor as a launchd job of its own. A process macOS
+# started for an app stays in that app's resource coalition however it
+# forks, so a supervisor the desktop app started would keep macOS showing
+# the quit app as running in the background. The job carries the caller's
+# environment, token and all, so its plist is written 0600 and removed as
+# soon as launchd has it; it runs once and is gone after a restart.
+start_bg_launchd() {
+  local domain label plist var rc
+  domain="gui/$(id -u)"
+  label=$(bg_label)
+  plist="$STATE/.bg.$$.plist"
+  "$(launchctl_bin)" bootout "$domain/$label" 2>/dev/null
+  (
+    umask 077
+    {
+      cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$(xml "$label")</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$(xml "$BASH")</string>
+    <string>$(xml "$(runner)")</string>
+    <string>supervise</string>
+    <string>$(xml "$(target)")</string>
+  </array>
+  <key>WorkingDirectory</key><string>$(xml "$AGENT_DIR")</string>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>$(xml "$STATE/log")</string>
+  <key>StandardErrorPath</key><string>$(xml "$STATE/log")</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+PLIST
+      for var in $(compgen -e); do
+        case $var in _ | SHLVL | PWD | OLDPWD | BASH_FUNC_*) continue ;; esac
+        # XML 1.0 can't carry these, and a parser reads a carriage return as a newline.
+        case ${!var} in *[$'\001'-$'\010'$'\013'-$'\037']*) continue ;; esac
+        printf '    <key>%s</key><string>%s</string>\n' "$(xml "$var")" "$(xml "${!var}")"
+      done
+      printf '  </dict>\n</dict>\n</plist>\n'
+    } > "$plist"
+  ) || { rm -f "$plist"; return 1; }
+  "$(launchctl_bin)" bootstrap "$domain" "$plist" 2>/dev/null
+  rc=$?
+  rm -f "$plist"
+  [ "$rc" = 0 ] || return 1
+  printf '%s\n' "$label" > "$STATE/bg-label"
+  came_up 15 && return 0
+  bootout_bg
+  return 1
+}
+
+# Takes the job start_bg started out of launchd, once it has stopped.
+bootout_bg() {
+  local label
+  label=$(head -n 1 "$STATE/bg-label" 2>/dev/null) || return 0
+  rm -f "$STATE/bg-label"
+  [ -n "$label" ] && "$(launchctl_bin)" bootout "gui/$(id -u)/$label" 2>/dev/null
+  return 0
 }
 
 # A string as JSON.
@@ -2296,13 +2370,6 @@ start_cmd() {
       say_started already_running "filament-watch for $NAME already runs (pid $pid)"
       return 0
     fi
-  fi
-  # The released desktop app runs an older agent in its folder, in place:
-  # moving it into a home from a terminal would pull it out from under the
-  # app. A home (the app's own since agent homes) starts from anywhere.
-  if [ -z "${FILAMENT_AGENT_TOKEN:-}" ] && [ -z "${FILAMENT_WATCH_DESKTOP:-}" ] && [ -z "$AGENT_HOME" ] && desktop_app_runs; then
-    say_started desktop_app "the Filament desktop app runs $NAME; start it there"
-    return 0
   fi
   missing=$(missing_tools)
   # shellcheck disable=SC2086
@@ -2388,11 +2455,6 @@ migrate_cmd() {
   fi
   if ! movable; then
     say_started nothing "$NAME has no agent file to move into a home"
-    return 0
-  fi
-  # The released desktop app runs it in its folder; the app moves its own.
-  if [ -z "${FILAMENT_AGENT_TOKEN:-}" ] && [ -z "${FILAMENT_WATCH_DESKTOP:-}" ] && desktop_app_runs; then
-    say_started desktop_app "the Filament desktop app runs $NAME; it moves it into a home"
     return 0
   fi
   # Its login item names the folder's state: installing again moves both.
@@ -2560,7 +2622,7 @@ stop_and_wait() {
   local pids="" pid parents alive tries=0
   pid=$(sup_pid) && pids=$pid
   pid=$(watch_pid) && pids="$pids $pid"
-  [ -n "$pids" ] || return 0
+  [ -n "$pids" ] || { bootout_bg; return 0; }
   # shellcheck disable=SC2086
   kill $pids 2>/dev/null
   parents=$( { for pid in $pids; do echo "$pid"; descendants "$pid"; done; } | paste -sd, -)
@@ -2569,7 +2631,7 @@ stop_and_wait() {
   while [ $tries -lt 30 ]; do
     alive=""
     for pid in $pids; do kill -0 "$pid" 2>/dev/null && alive=1; done
-    [ -z "$alive" ] && return 0
+    [ -z "$alive" ] && { bootout_bg; return 0; }
     sleep 1
     tries=$((tries + 1))
   done
@@ -2635,7 +2697,7 @@ PLIST
   fi
   "$(launchctl_bin)" bootout "$domain/$(login_label)" 2>/dev/null
   rm -f "$plist"
-  start_bg >/dev/null || { stop_and_wait; die "it stopped right away"; }
+  start_bg --no-launchd >/dev/null || { stop_and_wait; die "it stopped right away"; }
   echo "NOT_AT_LOGIN: macOS wouldn't run filament-watch for $NAME from $AGENT_DIR at login. It runs now, until the computer restarts; log: $STATE/log"
 }
 
