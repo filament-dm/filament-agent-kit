@@ -35,6 +35,8 @@ class Fake:
         self.guide = {'reported': None, 'update': None}
         self.tool_calls, self.files = [], {}
         self.refuse_runtime = False
+        # Tools --call reaches, by name: a result dict, 'error' (isError) or 'rpc' (JSON-RPC error).
+        self.tools = {}
         self.lock = threading.Lock()
         self.stopped = False
         fake = self
@@ -82,6 +84,21 @@ class Fake:
                     if name == 'report_runtime' and fake.refuse_runtime:
                         result = {'isError': True, 'content': [{'type': 'text', 'text': 'unknown tool'}]}
                     self.reply(200, json.dumps({'jsonrpc': '2.0', 'id': 1, 'result': result}).encode())
+                    return
+                if name in fake.tools:
+                    with fake.lock:
+                        fake.tool_calls.append({'name': name, 'args': body['params']['arguments'],
+                                                'auth': self.headers.get('Authorization')})
+                    step = fake.tools[name]
+                    if step == 'rpc':
+                        reply = {'jsonrpc': '2.0', 'id': 1, 'error': {'code': -32602, 'message': 'bad args'}}
+                    elif step == 'error':
+                        reply = {'jsonrpc': '2.0', 'id': 1,
+                                 'result': {'isError': True, 'content': [{'type': 'text', 'text': 'not in that room'}]}}
+                    else:
+                        reply = {'jsonrpc': '2.0', 'id': 1,
+                                 'result': {'content': [{'type': 'text', 'text': json.dumps(step)}]}}
+                    self.reply(200, json.dumps(reply).encode())
                     return
                 if name in ('get_recent_messages', 'get_thread'):
                     with fake.lock:
@@ -591,6 +608,44 @@ class ListenTest(ListenerCase):
 
     def wake(self, key=WAKE_KEY):
         return self.run_script('--wake', stdin=WAKE_URL + '\n' + key + '\n')
+
+    def test_call_sends_one_tool_call_with_the_stored_token(self):
+        self.fake.tools['reply_in_thread'] = {'event_id': '$reply'}
+        args = {'message_id': '$e1', 'markdown_body': 'here! "quoted" text'}
+        output = self.run_script('--call', 'reply_in_thread', stdin=json.dumps(args))
+        self.assertEqual(output[0], 'OK')
+        self.assertEqual(json.loads(output[1]), {'event_id': '$reply'})
+        self.assertNotIn(TOKEN, '\n'.join(output))
+        call = self.fake.tool_calls[-1]
+        self.assertEqual((call['name'], call['args'], call['auth']), ('reply_in_thread', args, 'Bearer ' + TOKEN))
+        self.assertEqual(self.fake.calls, [])
+
+    def test_call_without_arguments_sends_an_empty_object(self):
+        self.fake.tools['get_self'] = {'user_id': '@a:test'}
+        self.assertEqual(self.run_script('--call', 'get_self', stdin='')[0], 'OK')
+        self.assertEqual(self.fake.tool_calls[-1]['args'], {})
+
+    def test_call_refuses_poll_work_without_network(self):
+        output = self.run_script('--call', 'poll_work', stdin='{}')
+        self.assertEqual(output[0], 'ERROR')
+        self.assertEqual(self.fake.calls, [])
+
+    def test_call_rejects_arguments_that_are_not_one_object(self):
+        for raw in ('not json', '[1]'):
+            self.assertEqual(self.run_script('--call', 'post_message', stdin=raw)[0], 'ERROR')
+        self.assertEqual(self.fake.tool_calls, [])
+
+    def test_call_passes_tool_and_rpc_errors_through(self):
+        self.fake.tools['post_message'] = 'error'
+        self.assertEqual(self.run_script('--call', 'post_message', stdin='{}'), ['TOOL_ERROR', 'not in that room'])
+        self.fake.tools['post_message'] = 'rpc'
+        self.assertEqual(self.run_script('--call', 'post_message', stdin='{}'), ['TOOL_ERROR', 'bad args'])
+
+    def test_call_reports_a_refused_token_without_touching_listener_state(self):
+        self.fake.tools.clear()
+        self.fake.queue = [{'status': 401}]
+        self.assertEqual(self.run_script('--call', 'message_principal', stdin='{}'), ['AUTH_FAILED', 'HTTP 401'])
+        self.assertFalse((self.state / 'state.json').exists())
 
     def test_wake_takes_the_header_value_as_the_key(self):
         for key in ('Bearer ' + WAKE_KEY, 'Authorization: Bearer ' + WAKE_KEY):
