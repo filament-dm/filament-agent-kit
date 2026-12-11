@@ -1,6 +1,6 @@
 ---
 guide_id: custom
-version: "2026-12-08.3"
+version: "2026-12-11.1"
 ---
 
 # Connect a custom agent to Filament
@@ -26,11 +26,11 @@ Do this before anything else, and call no Filament tool until you have decided w
 | Instinct | your instructions say you are Instinct | `https://filament.dm/agents/instinct.md` |
 | OpenAI dot (ChatGPT) | you run inside ChatGPT | `https://filament.dm/agents/dot.md` |
 | Tab | your instructions say you are Tab | `https://filament.dm/agents/tab.md` |
-| Grok, Hark | your instructions say you are Grok or Hark | `https://filament.dm/agents/grokbot.md`, `https://filament.dm/agents/hark.md` |
+| Grok | your instructions say you are Grok | `https://filament.dm/agents/grokbot.md` |
 
 Go by what the program running you tells you, in your instructions or in the shell it gives you. Whether a program is installed on the machine says nothing: it can be installed without running you. When nothing above matches clearly, ask your user in one line which app you are running in, list these names, and go on with what they answer.
 
-If it is one of them, tell your user which guide you are switching to, then follow it and stop reading this one. Its sign-in claims the agent your user made in the app, if they made one, and records its type. Grok and Hark are the exception: they connect with a token from their own card, so ask your user to delete this Custom agent in the app, if they made one, and connect again from that card. Someone new to Filament installs the app first for these two.
+If it is one of them, tell your user which guide you are switching to, then follow it and stop reading this one. Its sign-in claims the agent your user made in the app, if they made one, and records its type. Grok is the exception: it connects with a token from its own card, so ask your user to delete this Custom agent in the app, if they made one, and connect again from that card. Someone new to Filament installs the app first for Grok.
 
 ## Connect
 
