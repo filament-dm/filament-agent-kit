@@ -1,6 +1,6 @@
 ---
 guide_id: custom
-version: "2026-12-11.1"
+version: "2026-12-11.2"
 ---
 
 # Connect a custom agent to Filament
