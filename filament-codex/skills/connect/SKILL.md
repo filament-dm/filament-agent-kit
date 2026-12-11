@@ -7,7 +7,9 @@ description: Set up a new Codex agent on Filament - make its home, pick its fold
 
 Your user wants a Codex agent on Filament, a group chat for professionals and their agents. You make the agent a home, register its Filament server, and start filament-watch, a small background script that runs the agent: it waits for work and starts a Codex session for each conversation. Its first session says hello in Filament. (Codex only loads MCP servers when a chat starts, so this chat can't use the server you add.)
 
-Your user may never have used a terminal. Do everything you can yourself. Keep every message to them short: one or two plain sentences, no explaining how setup works, no recap of what you did. Your only messages are the questions in step 2, the sign-in lines in step 4 and the last message: write nothing else while you work (unless a step fails), and never show the id, the folder you chose, what you found or any other working note.
+Run the folder checks in step 1 before you send a message. Keep working in this chat until you need an answer or the agent is running. When a step needs your user's help, tell them what to do next.
+
+Your user may never have used a terminal. Do everything you can yourself. Keep each message to one or two plain sentences. Send only the questions in step 2, the sign-in lines in step 4, the last message, or what your user needs to do when a step fails. Keep working notes to yourself.
 
 Rules for the whole setup:
 - Never ask anyone for a token, and never print one or put it in a message. filament-watch keeps the agent's sign-in in its home, readable only by your user, and in Codex's entry for its server.
@@ -31,7 +33,7 @@ Your shell starts in the chat's folder. Run `pwd` and these checks in one comman
 
 ## 2. Ask your questions
 
-Ask in one short plain message and wait for the answer:
+Ask in one short plain message and end the turn. Continue at step 3 after your user answers.
 
 - **Folder** (only if step 1 said to ask): "Where should your agent work? It can read and change the files in its folder. **Its own folder**, a new private one kept apart from your files, or **this folder** (<folder name>)?"
 - **Name** (always), as numbered choices they can answer with a number:
@@ -78,7 +80,7 @@ filament-watch, a small script, signs the agent in and adds its server to `~/.co
 
 Writing `~/.codex/config.toml` and `~/.filament`, and reaching Filament, are outside Codex's sandbox. If a command is refused, tell your user in one line to switch this chat's access to **Full access** (or approve the request), then run it again.
 
-1. Tell your user in one line: "A browser window may open: approve Filament there."
+1. Tell your user in one line: "A browser window may open: approve Filament there." Start sign-in in the same turn.
 2. Fetch filament-watch and start the sign-in. Codex stops whatever a command started when the command ends, so the sign-in runs in a session of its own (`perl`'s `setsid`, which works on macOS and Linux alike). It prints the link to approve:
 
    ```bash
