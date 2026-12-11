@@ -31,7 +31,7 @@ import uuid
 
 # Kept equal to the guide version in GROKBOT.md, so listeners older than
 # 2026-11-13.1, which require it, can still update. This one never requires it.
-REVISION = '2026-12-10.1'
+REVISION = '2026-12-11.1'
 STATE = os.environ.get('FM_STATE') or os.path.dirname(os.path.abspath(__file__))
 DEFAULT_ENDPOINT = 'https://api.filament.dm/mcp/agents'
 POLL_WAIT = 60
@@ -339,6 +339,40 @@ def rpc(method, params, timeout):
         return parse(body)
     except ValueError:
         raise Transient('invalid response body')
+
+
+def call_tool(name, raw):
+    """--call: one Filament tool call over HTTP with this agent's token.
+
+    For when Grok's connector will not load: the routine and the main chat make
+    every Filament call through this instead. Prints OK or TOOL_ERROR and the
+    tool's text, never the token. poll_work stays the listener's alone.
+    """
+    if name == 'poll_work':
+        return 'ERROR', "poll_work is the listener's; run the listener instead"
+    try:
+        args = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        return 'ERROR', 'the arguments on standard input are not JSON'
+    if not isinstance(args, dict):
+        return 'ERROR', 'the arguments must be one JSON object'
+    try:
+        reply = rpc('tools/call', {'name': name, 'arguments': args}, 60)
+    except AuthFailed as exc:
+        return 'AUTH_FAILED', str(exc)
+    except Transient as exc:
+        return 'ERROR', str(exc)
+    if not isinstance(reply, dict):
+        return 'ERROR', 'invalid response body'
+    if 'error' in reply:
+        error = reply['error'] if isinstance(reply['error'], dict) else {}
+        return 'TOOL_ERROR', str(error.get('message') or 'RPC error')
+    result = reply.get('result')
+    if not isinstance(result, dict):
+        return 'ERROR', 'invalid response body'
+    content = result.get('content') if isinstance(result.get('content'), list) else []
+    text = '\n'.join(part.get('text', '') for part in content if isinstance(part, dict) and part.get('type') == 'text')
+    return ('TOOL_ERROR' if result.get('isError') else 'OK'), text
 
 
 def poll(cursor, acks, wait, timeout):
@@ -946,6 +980,8 @@ def main():
     operations.add_argument('--wake-off', action='store_true', help='stop Filament\'s webhook wake')
     operations.add_argument('--update', action='store_true',
                             help='install and report the guide version Filament released; prints one line')
+    operations.add_argument('--call', metavar='TOOL',
+                            help='call one Filament tool over HTTP with this agent\'s token; JSON arguments on stdin')
     operations.add_argument('--check-state', action='store_true',
                             help='read-only: whether this version can read the saved state')
     parser.add_argument('--endpoint', help='store a non-default endpoint with --token')
@@ -986,6 +1022,12 @@ def main():
         return
     if not read('token'):
         print('ERROR no token; run with --token first')
+        return
+    if args.call:
+        result, body = call_tool(args.call, sys.stdin.read())
+        print(result)
+        if body:
+            print(body)
         return
     if args.wake or args.wake_off:
         try:

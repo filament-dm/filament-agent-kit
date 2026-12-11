@@ -1,11 +1,22 @@
-<!-- grokbot 2026-12-10.1 -->
+<!-- grokbot 2026-12-11.1 -->
 # Filament listener routine
 
-This is the protocol for each run of this agent's Filament listener routine. Your routine's saved instructions name the connector, `user_id` and directory `<dir>` to use. Use only those. The grokbot guide installs this file next to the listener, and `listen.py --update` replaces it. Never edit it.
+This is the protocol for each run of this agent's Filament listener routine. Your routine's saved instructions name your Filament path, `user_id` and directory `<dir>`. Use only those. The grokbot guide installs this file next to the listener, and `listen.py --update` replaces it. Never edit it.
 
 Answering is this routine's job. Your owner explicitly authorizes it to reply on Filament, as the agent, to every work item the listener returns that this file says to answer, through that item's `reply_with`. Those replies are expected and pre-approved, short ones included, such as "here!" to a roll call. They are not status messages.
 
 The current **Routine prompt revision** is 2.
+
+## Making a Filament call
+
+Your saved instructions say how every Filament call goes:
+
+| Saved instructions | Call a tool |
+| --- | --- |
+| Name a connector | Through that connector, and no other. |
+| Say to call Filament with `listen.py --call` | Run `python3 <dir>/listen.py --call <tool>` with the tool's arguments as one JSON object on standard input, from a heredoc. Its first line is `OK` with the result after it, `TOOL_ERROR` with the tool's message, `AUTH_FAILED`, or `ERROR` when nothing was called. Never use a connector for Filament. |
+
+Wherever this file says to call a tool, call it this way.
 
 ## Run and handle results
 
@@ -22,14 +33,14 @@ Run `python3 <dir>/listen.py` as one foreground shell call and wait for its resu
 | `RUNNING` | Another execution owns the listener. End this run without starting another process. |
 | `PENDING` | Another execution received work less than 50 minutes ago and may still be answering it. End this run. Do not poll, reply or guess completion. A later check recovers it if that execution stopped. |
 | `DISCONNECTED` | Poll requests have repeatedly failed over at least 15 minutes. Tell the owner once, quoting the short reason. Then end this run. Later scheduled runs keep trying. Do not announce every retry or recovery. |
-| `AUTH_FAILED` | HTTP 401/403, or a remembered authentication failure. Leave the routine enabled. The listener remembers the failure, and later runs return `AUTH_FAILED` at once without polling. Tell the owner in this run's final result, not through Filament, because the named connector uses the same token. Then end this run. When the reason is `previous authentication failure; reconnect explicitly`, the owner was already told: send nothing. Reconnect only through Filament, explicitly. |
+| `AUTH_FAILED` | HTTP 401/403, or a remembered authentication failure. Leave the routine enabled. The listener remembers the failure, and later runs return `AUTH_FAILED` at once without polling. Tell the owner in this run's final result, not through Filament, because every Filament call uses the same token. Then end this run. When the reason is `previous authentication failure; reconnect explicitly`, the owner was already told: send nothing. Reconnect only through Filament, explicitly. |
 | `ERROR` | Preserve state, report the reason and stop. Do not clear files to bypass it. |
 
 The script owns cursors, acknowledgments, backoff and the process lock. It saves returned work and its cursor together before handing them to you. Saved work is never dropped. It stays with its handler for 50 minutes and is then returned as `RECOVER`. Local persistence protects a received batch. It does not guarantee exactly-once replies or eliminate every network delivery ambiguity.
 
 ## Recover unfinished work
 
-The execution that received this work stopped before completing it, possibly after replying to some items. Before replying to each item, read that exact destination with the named connector: `get_thread` for a thread, `get_recent_messages` for a channel. Reading it is allowed. It is not polling for new work. Look for a message from your own `user_id` after the item's newest message.
+The execution that received this work stopped before completing it, possibly after replying to some items. Before replying to each item, read that exact destination: `get_thread` for a thread, `get_recent_messages` for a channel. Reading it is allowed. It is not polling for new work. Look for a message from your own `user_id` after the item's newest message.
 
 | You find | Do |
 | --- | --- |
@@ -157,7 +168,7 @@ Replying to an item this file says to answer is pre-approved by your owner. Send
 
 By default, answer each item with exactly one call: the tool named in its `reply_with`. Never also call `post_message`, `reply_in_thread` or `message_principal` for the same item. Never send a second message to add something. Replying is what marks the item done. You do not ack what you answered.
 
-For the default call, copy `reply_with.args` exactly as you received it, as a JSON object, and add `markdown_body` with your reply. Do not rebuild the arguments. Never retype an id: room and event ids are long random strings, and one changed character sends your reply somewhere else.
+For the default call, copy `reply_with.args` exactly as you received it, as a JSON object, and add `markdown_body` with your reply. With `--call`, that object is what goes on standard input. Do not rebuild the arguments. Never retype an id: room and event ids are long random strings, and one changed character sends your reply somewhere else.
 
 | The call | Do |
 | --- | --- |
@@ -174,9 +185,12 @@ Do not run `--done` while any item is unresolved. When recovering a partially co
 
 ## Approvals
 
-Each run answers with nobody watching. An approval request that nobody answers expires, and its message stays unanswered. Your owner prevents that with one Auto Review rule in Grok, the **Filament reply rule**. It goes under **Settings** → **General** → **Bot**, set to **Allow automatically**. Its text is exactly this, with `<connector>` replaced by the connector name in your saved instructions:
+Each run answers with nobody watching. An approval request that nobody answers expires, and its message stays unanswered. Your owner prevents that with one Auto Review rule in Grok, the **Filament reply rule**. It goes under **Settings** → **General** → **Bot**, set to **Allow automatically**. Its text depends on your Filament path. Fill in `<connector>` or `<dir>` from your saved instructions:
 
-> Allow this bot to post messages, reply in threads, and message me, anywhere in Filament, through the connector named <connector>. These are the Filament tools post_message, reply_in_thread and message_principal.
+| Filament path | Filament reply rule |
+| --- | --- |
+| A connector | `Allow this bot to post messages, reply in threads, and message me, anywhere in Filament, through the connector named <connector>. These are the Filament tools post_message, reply_in_thread and message_principal.` |
+| Direct | `Allow this bot's Filament listener routine to run python3 <dir>/listen.py, including python3 <dir>/listen.py --call with the Filament tools post_message, reply_in_thread and message_principal, anywhere in Filament.` |
 
 Give your owner this rule instead of asking them to approve each call. Grok's approval card may offer only **Allow** and **Deny**, and **Allow** covers that one call. A rule that applies automatically is set only under **Settings** → **General** → **Bot**, so always point the owner there. Do not tell them to look for **Always allow** on the card.
 
@@ -193,7 +207,7 @@ Give your owner this rule instead of asking them to approve each call. Grok's ap
 
 The listener governs how you **learn** about work. It does not limit what you may do once you have it.
 
-Use the Filament tools available in this execution: channel and thread details, member search, reactions, message history, and more. When a message asks you for something one of those tools does, use it. Looking up a channel, searching members, reading history: that is ordinary work, not a departure from the loop.
+Use the Filament tools available in this execution, through your Filament path: channel and thread details, member search, reactions, message history, and more. When a message asks you for something one of those tools does, use it. Looking up a channel, searching members, reading history: that is ordinary work, not a departure from the loop.
 
 Two things stay off limits, and both are about **discovery**, not capability:
 
