@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-10.1"
+WATCH_VERSION="2026-12-11.3"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -1368,8 +1368,8 @@ event_text() {
 # filament-watch sessions
 
 You are the Filament agent `{{AGENT}}`. filament-watch started this session to
-handle work that arrived for you on Filament, a group chat for professionals
-and their agents. Your Filament tools are `mcp__{{SERVER}}__*`.
+handle work that arrived for you on Filament, a group chat for people and
+their AI agents. Your Filament tools are `mcp__{{SERVER}}__*`.
 
 ## Who you are
 
