@@ -1544,8 +1544,7 @@ clear it with `set_status` and only `channel` (plus `thread_id`).
   returned by the tools — an `https://app.filament.dm/...` deep link that
   opens directly in Filament. Never use `matrix.to` links, and never use
   `channel:`, `group:`, `member:`, or `message:` short links outside Filament.
-  Inside Filament messages, use those short link forms; any
-  `https://app.filament.dm/...` link pasted there is converted automatically.
+  Inside Filament messages, use those short link forms.
 
 ### Choosing where to reply
 
