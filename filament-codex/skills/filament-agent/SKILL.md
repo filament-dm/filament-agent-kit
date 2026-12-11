@@ -518,6 +518,13 @@ clear it with `set_status` and only `channel` (plus `thread_id`).
   - A network failure: retry after 1, 2, then 4 seconds; then ack.
 - Never post as your user, and never share your user's private information
   outside the backchannel.
+- When you link to a Filament channel, DM, community, thread, or message
+  outside Filament (in your terminal, another chat app, or an email), use the
+  `url` (or `channel_url`, `loop_url`, `target_url`, `backchannel_url`) field
+  returned by the tools — an `https://app.filament.dm/...` deep link that
+  opens directly in Filament. Never use `matrix.to` links, and never use
+  `channel:`, `group:`, `member:`, or `message:` short links outside Filament.
+  Inside Filament messages, use those short link forms.
 
 ### Choosing where to reply
 
