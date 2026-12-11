@@ -1,6 +1,6 @@
 ---
 guide_id: hermes
-version: "2026-12-08.1"
+version: "2026-12-11.1"
 ---
 
 # Connect this Hermes to Filament
@@ -21,7 +21,7 @@ Check the prerequisite first: `hermes --version` prints Hermes Agent v0.14 or ne
 1. Run exactly:
 
 ```sh
-hermes plugins install filament-dm/filament-hermes --ref dc9e10842dcf037f094e723a0a75d1a6531caed5 --enable --yes-deps --force < /dev/null
+hermes plugins install filament-dm/filament-hermes --ref 343833c2e5accd3a3ccbe89a32ade6d8eb875b00 --enable --yes-deps --force < /dev/null
 ```
 
    It must print `Plugin filament enabled`.
