@@ -1094,7 +1094,7 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(self.value(second, "--resume"), self.value(first, "--session-id"))
 
     def test_work_that_arrives_during_a_steer_goes_in_the_next_one(self):
-        env = {**self.token_env(), "FAKE_WORK_SECONDS": "4", "FAKE_DISPATCH_SECONDS": "1.5"}
+        env = {**self.token_env(), "FAKE_WORK_SECONDS": str(4 * SLOW), "FAKE_DISPATCH_SECONDS": str(1.5 * SLOW)}
         self.server.batches = [
             {"result": {"work": [message_item("$e1")], "cursor": "c1"}},
             {"result": {"work": [message_item("$e2")], "cursor": "c2"}},
