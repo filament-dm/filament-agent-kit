@@ -11,7 +11,7 @@ only when they ask.
 
 filament-watch runs the agent in the background. It is the agent's only listener: it waits for work and starts a session for each conversation, and those sessions follow this skill. A session your user opens by hand is not the listener. It starts filament-watch and then only helps your user, as **Who listens** says. Only where filament-watch can't run does a session wait for work itself, as **The loop** says. How the agent responds is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-12-10.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-12-11.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -376,8 +376,11 @@ agent's server isn't `https://api.filament.dm/mcp/agents` (`claude mcp get
 (~/.filament/bin/filament-watch login "$PWD" < /dev/null > /tmp/<server>-login.txt 2>&1 &); sleep 4; sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' /tmp/<server>-login.txt
 ```
 
-Send your user the link in one line ("Open this and approve Filament:
-<link>"), then wait with a 6-minute timeout:
+In the same assistant response, send your user the link in one line ("Open
+this and approve Filament: <link>") and call your Bash tool to wait with a
+6-minute timeout. Never end your turn after posting the sign-in link. Emitting
+text without calling the Bash tool stops sign-in before your user's approval is
+picked up:
 
 ```bash
 for i in $(seq 72); do grep -q '^SIGNED_IN' /tmp/<server>-login.txt && echo SIGNED_IN && break; grep '^LOGIN_FAILED' /tmp/<server>-login.txt && break; sleep 5; done
@@ -396,8 +399,11 @@ it needs the agent's home, or there is no filament-watch, sign in this way:
    ```
 
    On Linux, use `script -qec '"${CLAUDE_CODE_EXECPATH:-claude}" mcp login <server>' /dev/null`.
-3. Send your user the link in one line: "If no browser opened, open this and
-   approve Filament: <link>"
+3. In the same assistant response, send your user the link in one line ("If no
+   browser opened, open this and approve Filament: <link>") and call your Bash
+   tool for step 4. Never end your turn after posting the sign-in link. Emitting
+   text without calling step 4's Bash tool stops sign-in before your user's
+   approval is picked up.
 4. Wait for the sign-in with a 6-minute timeout. It can take 5 minutes, and
    the Bash tool stops a command after 2 minutes unless told otherwise. It
    prints `SIGNED_IN` once the agent is signed in:

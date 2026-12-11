@@ -90,7 +90,7 @@ Writing `~/.codex/config.toml` and `~/.filament`, and reaching Filament, are out
    ```
 
    If it printed `MISSING_TOOLS`, then tell your user that filament-watch needs `jq` and `curl` (macOS 15 and later have both; on Linux, install them with the system's package manager), and stop.
-3. Send your user the link in one line: "If no browser opened, open this link and approve Filament: <link>"
+3. In the same assistant response, send your user the link in one line ("If no browser opened, open this link and approve Filament: <link>") and run step 4's wait command. Never end your turn after posting the sign-in link. Emitting text without running step 4's wait command stops setup before your user's approval is picked up.
 4. Wait for the approval, with a timeout of 6 minutes. It prints `SIGNED_IN` once the agent is signed in:
 
    ```bash
