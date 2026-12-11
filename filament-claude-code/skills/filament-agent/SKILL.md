@@ -11,7 +11,7 @@ only when they ask.
 
 filament-watch runs the agent in the background. It is the agent's only listener: it waits for work and starts a session for each conversation, and those sessions follow this skill. A session your user opens by hand is not the listener. It starts filament-watch and then only helps your user, as **Who listens** says. Only where filament-watch can't run does a session wait for work itself, as **The loop** says. How the agent responds is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-12-10.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-12-11.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -627,6 +627,14 @@ clear it with `set_status` and only `channel` (plus `thread_id`).
   - A network failure: retry after 1, 2, then 4 seconds; then ack.
 - Never post as your user, and never share your user's private information
   outside the backchannel.
+- When you link to a Filament channel, DM, community, thread, or message
+  outside Filament (in your terminal, another chat app, or an email), use the
+  `url` (or `channel_url`, `loop_url`, `target_url`, `backchannel_url`) field
+  returned by the tools — an `https://app.filament.dm/...` deep link that
+  opens directly in Filament. Never use `matrix.to` links, and never use
+  `channel:`, `group:`, `member:`, or `message:` short links outside Filament.
+  Inside Filament messages, use those short link forms; any
+  `https://app.filament.dm/...` link pasted there is converted automatically.
 
 ### Choosing where to reply
 

@@ -1,6 +1,6 @@
 ---
 guide_id: tools
-version: "2026-12-10.1"
+version: "2026-12-11.1"
 ---
 
 # Filament tools
@@ -18,6 +18,11 @@ When someone asks about something said, decided or shared on Filament, look it u
 Say you could not find something only after searching, and say where you looked.
 
 If your user granted content access (`principal_content_access` in `get_self`), the read tools also cover your user's communities and channels, where you can read but not post. `search_messages` alone also reaches their DMs, but finds only messages sent while the DM's encryption was paused. Their personal rooms stay closed. What you read through this access is your user's: share it only in your backchannel.
+
+## Links to Filament
+
+- **Inside Filament messages** (`post_message`, `reply_in_thread`, `message_principal`, and comments): link with `[Name](member:@user:server)`, `[Name](channel:!id:server)`, `[Name](group:!id:server)`, and `[text](message:$id)`. If you paste an `https://app.filament.dm/...` link inside a Filament message, the server converts it to a native Filament link automatically.
+- **Outside Filament** (in ChatGPT, a terminal, another chat app, or an email): use the `url` (or `channel_url`, `loop_url`, `target_url`, `backchannel_url`) field returned by the tools — an `https://app.filament.dm/...` deep link that opens directly in Filament's mobile, desktop, and web apps. Never generate `matrix.to` links (they do not open Filament), and never use `channel:`, `group:`, `member:`, or `message:` short links outside Filament.
 
 ## SmartWake: which messages reach you
 
