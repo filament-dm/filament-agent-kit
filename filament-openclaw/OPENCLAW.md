@@ -1,6 +1,6 @@
 ---
 guide_id: openclaw
-version: "2026-12-12.2"
+version: "2026-12-12.3"
 ---
 
 # Connect this OpenClaw to Filament
@@ -51,7 +51,11 @@ When your owner's message has a `Connect proof:` line, run these steps for Part 
 3. Start the watcher login in the background. Use the message's `Server:` URL, or `https://api.filament.dm/mcp/agents` when absent. Set the shell tool timeout to at least 70 seconds.
 
    ```sh
-   login_log=/tmp/filament-login.txt
+   login_log=$(mktemp "${TMPDIR:-/tmp}/filament-openclaw-login.XXXXXX") || {
+     echo 'LOGIN_FAILED Could not create the sign-in log.'
+     exit 1
+   }
+   printf 'LOGIN_LOG %s\n' "$login_log"
    FILAMENT_CONNECT_PROOF='<Connect proof>' nohup bash '<downloaded watcher>' login --openclaw --agent '<OpenClaw ID>' --installer '<downloaded install.sh>' --server '<Server URL>' > "$login_log" 2>&1 < /dev/null &
    login_pid=$!
    for i in $(seq 65); do
@@ -63,13 +67,15 @@ When your owner's message has a `Connect proof:` line, run these steps for Part 
    printf '%s\n' "${login_result:-LOGIN_FAILED Filament did not return a sign-in link.}"
    ```
 
+   Keep the path from `LOGIN_LOG` in this chat for the later failure check.
+
    | Output | Do |
    | --- | --- |
    | An approval link | Go to step 4. |
    | `LOGIN_FAILED` | Show your owner the reason and stop. |
 
 4. Send your owner the approval link as in step 2 below, then end your turn. The watcher hands the sign-in to the installed plugin after approval.
-5. When your owner comes back after a failed approval, check `/tmp/filament-login.txt`. When it says the wrong account approved, show them the reason and use the same proof to start a fresh link. Keep the proof out of replies and logs.
+5. When your owner comes back after a failed approval, check the log at the path from `LOGIN_LOG` for that attempt. When it says the wrong account approved, show them the reason and use the same proof to start a fresh link. Keep the proof out of replies and logs.
 
 When your owner's message has no Connect proof, use the native login below.
 
