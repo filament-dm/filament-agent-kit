@@ -1,6 +1,6 @@
 ---
 guide_id: pi
-version: "2026-12-12.2"
+version: "2026-12-12.3"
 ---
 
 # Connect a Pi agent to Filament
@@ -68,6 +68,33 @@ PI_CODING_AGENT_DIR="<home>/.pi-agent" pi mcp add filament --url https://api.fil
 Always name the server `filament`. The package and filament-watch find the server and its sign-in by that name.
 
 ## Part D: sign in (your user approves in the browser)
+
+When your user's setup message has a `Connect proof:` line, use these steps for Part D.
+
+1. Write the agent file and watcher settings from Part F now. Leave the watcher stopped.
+2. Download the watcher from the message's `Watcher:` URL. Start its login in the background with the URL from Part C and the proof from the message.
+
+   ```sh
+   FILAMENT_CONNECT_PROOF='<Connect proof>' bash '<downloaded watcher>' login --server '<Server URL>' '<home>' > /tmp/filament-<id>-login.txt 2>&1 &
+   sleep 3; sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' /tmp/filament-<id>-login.txt
+   ```
+
+3. Send your user the approval link. In the same turn, run the wait command.
+
+   ```sh
+   for i in $(seq 1 41); do grep -qE '^(SIGNED_IN|LOGIN_FAILED)' /tmp/filament-<id>-login.txt && break; sleep 15; done
+   sed -n '/^SIGNED_IN/p; /^LOGIN_FAILED/p' /tmp/filament-<id>-login.txt
+   ```
+
+   | Output | Do |
+   | --- | --- |
+   | `SIGNED_IN` | Continue to Part E. |
+   | `LOGIN_FAILED` with an account mismatch | Show your user the reason. Start a fresh sign-in with the same proof once your user is ready. |
+   | Any other failure | Show your user the reason and stop. |
+
+Keep the proof out of replies and logs.
+
+When your user's message has no Connect proof, use Pi's built-in sign-in below.
 
 1. Start the sign-in in the background, so its link is visible at once. Your `bash` tool only returns output when a command ends.
 

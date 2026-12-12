@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-12.3"
+WATCH_VERSION="2026-12-12.4"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -76,8 +76,10 @@ Usage: filament-watch [command] [path]
            (APPROVE <link>), keeps the token in its home and gives it to
            Claude Code, Codex or Pi for the agent's server. --server <URL>
            for another Filament; a running watcher starts again on it.
-           FILAMENT_RECONNECT_TOKEN carries the proof for Reconnect.
-           --hermes --agent <Matrix ID> reconnects the current Hermes profile.
+           FILAMENT_CONNECT_PROOF and FILAMENT_RECONNECT_TOKEN carry setup proofs.
+           --hermes signs in the current Hermes profile, with --agent <Matrix ID>
+           for Reconnect. --openclaw --agent <OpenClaw ID> --installer <path>
+           connects OpenClaw using its downloaded install.sh.
   install  Start it now and each time you log in (macOS).
   uninstall  Stop starting it at login, and stop it.
   migrate  Move an older agent (its agent file ~/.filament/agents/<name>.md,
@@ -2774,17 +2776,35 @@ register_pi_server() {
 
 sign_in_cmd() {
   local url code client client_id user_code link interval expires deadline token expected actual err restart=0
-  local reconnect_token="${FILAMENT_RECONNECT_TOKEN:-}" description
+  local reconnect_token="${FILAMENT_RECONNECT_TOKEN:-}" connect_proof="${FILAMENT_CONNECT_PROOF:-}"
+  local proof_field="" proof="" description
   local device_args=()
-  unset FILAMENT_RECONNECT_TOKEN
+  unset FILAMENT_RECONNECT_TOKEN FILAMENT_CONNECT_PROOF
+  if [ -n "$connect_proof" ]; then
+    [ -z "$reconnect_token" ] || die "use one setup proof at a time"
+    proof_field=connect_proof
+    proof=$connect_proof
+  elif [ -n "$reconnect_token" ]; then
+    proof_field=reconnect_token
+    proof=$reconnect_token
+  fi
   command -v jq >/dev/null 2>&1 || die "needs jq"
   command -v curl >/dev/null 2>&1 || die "needs curl"
   if [ "$LOGIN_HERMES" = 1 ]; then
-    [ -n "$reconnect_token" ] && [ -n "$LOGIN_AGENT" ] ||
-      die "Hermes login requires a Reconnect proof and --agent"
+    if [ -z "$connect_proof" ]; then
+      [ -n "$reconnect_token" ] && [ -n "$LOGIN_AGENT" ] ||
+        die "Hermes login requires a Connect proof or a Reconnect proof with --agent"
+    fi
     command -v hermes >/dev/null 2>&1 || die "needs hermes"
     client="Hermes (filament-watch)"
     expected=$LOGIN_AGENT
+    url=${LOGIN_SERVER:-https://api.filament.dm/mcp/agents}
+  elif [ "$LOGIN_OPENCLAW" = 1 ]; then
+    [ -n "$connect_proof" ] && [ -n "$LOGIN_AGENT" ] && [ -f "$LOGIN_INSTALLER" ] ||
+      die "OpenClaw login requires a Connect proof, --agent and --installer"
+    command -v openclaw >/dev/null 2>&1 || die "needs openclaw"
+    client="OpenClaw (filament-watch)"
+    expected=""
     url=${LOGIN_SERVER:-https://api.filament.dm/mcp/agents}
   else
     [ -n "${AGENT_HOME:-}" ] || die "login needs the agent's home; run filament-watch start once to move it into one"
@@ -2794,7 +2814,7 @@ sign_in_cmd() {
       codex) client="Codex (filament-watch)" ;;
       claude) client="Claude Code (filament-watch)" ;;
       pi)
-        [ -n "$reconnect_token" ] || die "use Pi to sign in for Connect; watcher login for Pi requires a Reconnect proof"
+        [ -n "$proof" ] || die "watcher login for Pi requires a Connect or Reconnect proof; use Pi for legacy sign-in"
         [ -d "$AGENT_DIR/.pi-agent" ] || die "no Pi agent directory"
         if [ -z "$expected" ]; then
           expected=$(jq -r '.agent_user_id // empty' "$AGENT_DIR/.pi-agent/filament/hello.json" 2>/dev/null)
@@ -2820,13 +2840,13 @@ sign_in_cmd() {
   client_id=$(oauth_field client_id)
   [ -n "$client_id" ] || sign_in_failed "Filament at $url didn't take the sign-in (HTTP $code)"
   device_args=(--data-urlencode "client_id=$client_id" --data-urlencode "scope=filament:agent:control")
-  if [ -n "$reconnect_token" ]; then
-    (umask 077 && printf '%s' "$reconnect_token" > "$LOGIN_TMP/.reconnect_token") ||
-      sign_in_failed "couldn't prepare the reconnect"
-    device_args+=(--data-urlencode "reconnect_token@$(native_path "$LOGIN_TMP/.reconnect_token")")
+  if [ -n "$proof" ]; then
+    (umask 077 && printf '%s' "$proof" > "$LOGIN_TMP/.proof") ||
+      sign_in_failed "couldn't prepare the sign-in"
+    device_args+=(--data-urlencode "$proof_field@$(native_path "$LOGIN_TMP/.proof")")
   fi
   code=$(oauth_post /device_authorization "${device_args[@]}")
-  rm -f "$LOGIN_TMP/.reconnect_token"
+  rm -f "$LOGIN_TMP/.proof"
   link=$(oauth_field verification_uri_complete)
   [ -n "$link" ] || link=$(oauth_field verification_uri)
   user_code=$(oauth_field user_code)
@@ -2838,13 +2858,16 @@ sign_in_cmd() {
   # leaves a path after "name@" as it is, so a native curl gets C:\... .
   (umask 077 && printf '%s' "$(oauth_field device_code)" > "$LOGIN_TMP/.device_code")
   if [ ! -s "$LOGIN_TMP/.device_code" ] || [ -z "$link" ]; then
-    if [ -n "$reconnect_token" ] && [ "$(oauth_field error)" = invalid_grant ]; then
+    if [ -n "$proof" ] && [ "$(oauth_field error)" = invalid_grant ]; then
+      if [ -n "$connect_proof" ]; then
+        sign_in_failed "this Connect request has ended; copy a new setup message from Filament"
+      fi
       sign_in_failed "this Reconnect request has ended; start again from Filament"
     fi
     sign_in_failed "Filament gave no sign-in link (HTTP $code)"
   fi
   printf 'APPROVE %s\nCODE %s\n' "$link" "$user_code"
-  if [ "$LOGIN_HERMES" = 0 ] && [ -z "${FILAMENT_WATCH_NO_BROWSER:-}" ]; then
+  if [ "$LOGIN_HERMES" = 0 ] && [ "$LOGIN_OPENCLAW" = 0 ] && [ -z "${FILAMENT_WATCH_NO_BROWSER:-}" ]; then
     if [ "$(uname)" = Darwin ]; then open "$link" >/dev/null 2>&1 &
     elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$link" >/dev/null 2>&1 &
     fi
@@ -2863,8 +2886,8 @@ sign_in_cmd() {
       slow_down) interval=$((interval + 5)) ;;
       access_denied)
         description=$(oauth_field error_description)
-        if [ -n "$reconnect_token" ]; then
-          description=${description//"$reconnect_token"/[redacted]}
+        if [ -n "$proof" ]; then
+          description=${description//"$proof"/[redacted]}
         fi
         sign_in_failed "${description:-the sign-in was declined}"
         ;;
@@ -2888,6 +2911,10 @@ sign_in_cmd() {
   if [ "$LOGIN_HERMES" = 1 ]; then
     # Use the plugin's own persistence and gateway handoff for this profile.
     printf '%s\n' "$token" | hermes filament connect -p --url "$url"
+    return $?
+  fi
+  if [ "$LOGIN_OPENCLAW" = 1 ]; then
+    CONNECT_TOKEN="$token" OPENCLAW_AGENT="$LOGIN_AGENT" FILAMENT_MCP_URL="$url" bash "$LOGIN_INSTALLER"
     return $?
   fi
   install_canonical
@@ -2926,13 +2953,17 @@ main() {
   ALL=0
   LOGIN_SERVER=""
   LOGIN_HERMES=0
+  LOGIN_OPENCLAW=0
   LOGIN_AGENT=""
+  LOGIN_INSTALLER=""
   while [ $# -gt 0 ]; do
     arg=$1
     case $arg in
       --json) case $CMD in status | start | stop | migrate) JSON=1 ;; *) usage >&2; exit 2 ;; esac ;;
       --all) [ "$CMD" = migrate ] || { usage >&2; exit 2; }; ALL=1 ;;
       --hermes) [ "$CMD" = login ] || { usage >&2; exit 2; }; LOGIN_HERMES=1 ;;
+      --openclaw) [ "$CMD" = login ] || { usage >&2; exit 2; }; LOGIN_OPENCLAW=1 ;;
+      --installer) [ "$CMD" = login ] && [ $# -gt 1 ] || { usage >&2; exit 2; }; LOGIN_INSTALLER=$2; shift ;;
       --agent) [ "$CMD" = login ] && [ $# -gt 1 ] || { usage >&2; exit 2; }; LOGIN_AGENT=$2; shift ;;
       --server) [ "$CMD" = login ] && [ $# -gt 1 ] || { usage >&2; exit 2; }; LOGIN_SERVER=$2; shift ;;
       *) [ -z "$path" ] || { usage >&2; exit 2; }; path=$arg ;;
@@ -2948,10 +2979,12 @@ main() {
     exit 0
   fi
   if [ "$CMD" = login ]; then
-    if [ "$LOGIN_HERMES" = 1 ]; then
-      [ -z "$path" ] || die "Hermes login uses the active Hermes profile"
+    [ "$LOGIN_HERMES$LOGIN_OPENCLAW" != 11 ] || die "use --hermes or --openclaw"
+    [ -z "$LOGIN_INSTALLER" ] || [ "$LOGIN_OPENCLAW" = 1 ] || die "--installer is for OpenClaw login"
+    if [ "$LOGIN_HERMES" = 1 ] || [ "$LOGIN_OPENCLAW" = 1 ]; then
+      [ -z "$path" ] || die "this login takes no agent home"
     else
-      [ -z "$LOGIN_AGENT" ] || die "--agent is for Hermes login"
+      [ -z "$LOGIN_AGENT" ] || die "--agent is for Hermes or OpenClaw login"
       load_agent "${path:-$(default_path)}" preview
     fi
     sign_in_cmd

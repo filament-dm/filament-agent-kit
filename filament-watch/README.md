@@ -181,7 +181,9 @@ nothing either way.
 ## Signing in
 
 `filament-watch login [--server <URL>] <home>` signs an agent in with
-Filament's device grant (`/oauth/device_authorization`). For Reconnect, set
+Filament's device grant (`/oauth/device_authorization`). For first Connect, set
+`FILAMENT_CONNECT_PROOF` to the proof in the setup message for this login only.
+For Reconnect, set
 `FILAMENT_RECONNECT_TOKEN` to the value in the owner's message for this login
 only. It prints
 `APPROVE <link>` (and opens it), waits up to the code's 10 minutes for the

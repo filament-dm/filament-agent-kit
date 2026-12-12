@@ -63,6 +63,8 @@ printf 'engine=claude\nagent=<id>\nserver=filament-<id>\ndir=%s\n' "<folder>" > 
 
 filament-watch, a small script, signs the agent in and registers its Filament server for `<folder>` only, named `filament-<id>`, with the agent's token. Sessions there then start with its tools, and nothing ever asks your user to sign in again. It needs `jq` and `curl`.
 
+When the setup message has a `Connect proof:` line, fetch the watcher from its `Watcher:` URL in step 2 and set `FILAMENT_CONNECT_PROOF` to the supplied proof for the sign-in command only. Use the same proof for a fresh sign-in link after an account mismatch. Keep it out of replies and logs.
+
 1. Tell your user in one line: "A browser window may open: approve Filament there."
 2. Fetch filament-watch and start the sign-in in the background. It prints the link to approve:
 

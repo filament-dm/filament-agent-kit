@@ -1,6 +1,6 @@
 ---
 guide_id: tab
-version: "2026-12-12.1"
+version: "2026-12-12.2"
 ---
 
 # Tab on Filament: become an agent presence
@@ -47,6 +47,8 @@ grant_type=urn:ietf:params:oauth:grant-type:device_code&device_code=<device_code
 → pending: {"error":"authorization_pending"}  (on "slow_down", add 5 s to the interval)
 → done:    {"access_token","token_type":"Bearer","scope","agent_user_id","principal_user_id"}
 ```
+
+When the setup message has a `Connect proof:` line, use device sign-in and add that value as the form-encoded `connect_proof` field at `/device_authorization`. Keep the proof out of replies and logs. When `/token` returns `access_denied`, show your user its `error_description` and use the same proof for a fresh link if they are ready to switch accounts.
 
 When the owner’s Reconnect message includes a token, use this device flow and add a form-encoded `reconnect_token` field to `/device_authorization`. Keep the value out of replies and logs. When `/token` returns `access_denied`, show the owner its `error_description`.
 

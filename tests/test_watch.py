@@ -1298,6 +1298,57 @@ class WatchTests(unittest.TestCase):
         self.assertIn("LOGIN_FAILED the sign-in was declined", proc.stdout)
         self.assertFalse((self.state / "token").exists())
 
+    def test_connect_proof_denial_leaves_credentials_untouched(self):
+        home = self.use_home()
+        self.state.mkdir(exist_ok=True)
+        token = self.state / "token"
+        token.write_text("existing-token\n")
+        proof = "fcp_opaque+proof&value="
+        self.server.device_error = "access_denied"
+        self.server.device_error_description = "Connect was started by @owner:x."
+        proc = self.login(str(home), env={**self.env, "FILAMENT_CONNECT_PROOF": proof})
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(self.server.device_requests[0]["connect_proof"], proof)
+        self.assertNotIn("connect_proof", self.server.token_polls[0])
+        self.assertIn("LOGIN_FAILED Connect was started by @owner:x.", proc.stdout)
+        self.assertNotIn(proof, proc.stdout + proc.stderr)
+        self.assertEqual(token.read_text(), "existing-token\n")
+        self.assertEqual(self.mcp_calls(), [])
+
+    def test_hermes_first_connect_saves_only_the_approved_grant(self):
+        hermes = self.fake_dir / "hermes"
+        hermes.write_text(
+            '#!/usr/bin/env bash\nread -r token\n'
+            'test "$token" = fmcp_testtoken && test -z "${FILAMENT_CONNECT_PROOF:-}"\n',
+            newline="\n",
+        )
+        hermes.chmod(0o755)
+        env = {**self.env, "PATH": str(self.fake_dir) + os.pathsep + self.env["PATH"],
+               "FILAMENT_CONNECT_PROOF": "fcp_hermes"}
+        proc = self.login("--hermes", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.server.device_requests[0]["connect_proof"], "fcp_hermes")
+        self.assertNotIn("connect_proof", self.server.token_polls[0])
+
+    def test_openclaw_first_connect_passes_the_approved_grant_to_the_installer(self):
+        openclaw = self.fake_dir / "openclaw"
+        openclaw.write_text("#!/usr/bin/env bash\nexit 0\n", newline="\n")
+        openclaw.chmod(0o755)
+        installer = self.fake_dir / "install.sh"
+        installer.write_text(
+            'test "$CONNECT_TOKEN" = fmcp_testtoken && test "$OPENCLAW_AGENT" = main && '
+            'test -z "${FILAMENT_CONNECT_PROOF:-}" && printf "%s\n" "$FILAMENT_MCP_URL"\n',
+            newline="\n",
+        )
+        env = {**self.env, "PATH": str(self.fake_dir) + os.pathsep + self.env["PATH"],
+               "FILAMENT_CONNECT_PROOF": "fcp_openclaw"}
+        proc = self.login("--openclaw", "--agent", "main", "--installer", str(installer), env=env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.server.device_requests[0]["connect_proof"], "fcp_openclaw")
+        self.assertNotIn("connect_proof", self.server.token_polls[0])
+        self.assertIn(f"{self.server.url}/mcp", proc.stdout)
+        self.assertNotIn("fmcp_testtoken", proc.stdout + proc.stderr)
+
     def test_reconnect_sends_only_the_device_authorization_proof_and_reports_denial(self):
         home = self.use_home()
         proof = "opaque+proof&value="
