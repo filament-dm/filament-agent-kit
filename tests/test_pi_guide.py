@@ -1,6 +1,7 @@
 import os
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -31,3 +32,17 @@ class PiGuideTests(unittest.TestCase):
         self.assertIn("go straight to step 4", tokenless)
         self.assertNotIn("SIGNED_IN", tokenless)
         self.assertRegex(native, r'filament: connected[^\n]+return to \*\*Reconnect\*\* step 4')
+
+    def test_proof_login_waits_for_a_delayed_approval_link(self):
+        section = GUIDE.read_text().split("## Part D:", 1)[1]
+        command = section.split("```sh\n", 1)[1].split("```", 1)[0]
+        link = "https://example.test/device?user_code=BCDF-GHJK"
+        with tempfile.TemporaryDirectory() as tmp:
+            watcher = Path(tmp) / "watcher"
+            watcher.write_text(f"sleep 5\necho 'APPROVE {link}'\n")
+            command = (command.replace("<downloaded watcher>", str(watcher))
+                       .replace("/tmp/filament-<id>-login.txt", str(Path(tmp) / "login.log")))
+            result = subprocess.run(
+                ["bash", "-c", command], capture_output=True, text=True, timeout=12, check=True,
+            )
+        self.assertEqual(result.stdout.strip(), link)

@@ -1,6 +1,6 @@
 ---
 guide_id: pi
-version: "2026-12-12.3"
+version: "2026-12-12.4"
 ---
 
 # Connect a Pi agent to Filament
@@ -80,12 +80,25 @@ Always name the server `filament`. The package and filament-watch find the serve
 When your user's setup message has a `Connect proof:` line, use these steps for Part D.
 
 1. Write the agent file and watcher settings from Part F now. Leave the watcher stopped.
-2. Download the watcher from the message's `Watcher:` URL. Start its login in the background with the URL from Part C and the proof from the message.
+2. Download the watcher from the message's `Watcher:` URL. Start its login in the background with the URL from Part C and the proof from the message. Set the shell tool timeout to at least 70 seconds.
 
    ```sh
-   FILAMENT_CONNECT_PROOF='<Connect proof>' bash '<downloaded watcher>' login --server '<Server URL>' '<home>' > /tmp/filament-<id>-login.txt 2>&1 &
-   sleep 3; sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' /tmp/filament-<id>-login.txt
+   login_log="/tmp/filament-<id>-login.txt"
+   FILAMENT_CONNECT_PROOF='<Connect proof>' nohup bash '<downloaded watcher>' login --server '<Server URL>' '<home>' > "$login_log" 2>&1 < /dev/null &
+   login_pid=$!
+   for i in $(seq 65); do
+     grep -qE '^(APPROVE |LOGIN_FAILED)' "$login_log" && break
+     kill -0 "$login_pid" 2>/dev/null || break
+     sleep 1
+   done
+   login_result=$(sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' "$login_log")
+   printf '%s\n' "${login_result:-LOGIN_FAILED Filament did not return a sign-in link.}"
    ```
+
+   | Output | Do |
+   | --- | --- |
+   | An approval link | Go to step 3. |
+   | `LOGIN_FAILED` | Show your user the reason and stop. |
 
 3. Send your user the approval link. In the same turn, run the wait command.
 
