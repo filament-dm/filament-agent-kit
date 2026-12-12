@@ -155,6 +155,9 @@ class SessionStartHookTests(unittest.TestCase):
         out = self.run_hook(self.folder)
         self.assertEqual(self.watch_calls(), [])
         self.assertIn("refused its sign-in on 2026-11-30T10:00:00Z", out)
+        self.assertIn("If the agent still exists, they can use Reconnect", out)
+        self.assertIn("fresh Connect request", out)
+        self.assertIn("create a separate home and start a new device sign-in", out)
         self.assert_listener_rules(out, "filament-k7q2m9xd")
 
     def test_a_watcher_that_does_not_start_is_reported(self):
