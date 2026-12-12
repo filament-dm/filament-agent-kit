@@ -1,6 +1,6 @@
 ---
 guide_id: hermes
-version: "2026-12-12.1"
+version: "2026-12-12.2"
 ---
 
 # Connect this Hermes to Filament
@@ -58,25 +58,37 @@ sleep 5; cat /tmp/filament-login.txt
 
 | Output | Do |
 | --- | --- |
-| `Connected. Configuration saved.`, `Gateway running (pid …).`, `EXIT 0` | Nothing. The sign-in starts your gateway itself, so you are live. |
-| `Connected. Configuration saved.`, `Gateway restart scheduled`, `EXIT 0` | Nothing. This chat runs inside that gateway: it pauses for a few seconds while the gateway restarts, then reconnects by itself. Never restart or stop the gateway yourself. |
+| `Connected. Configuration saved.`, `Gateway running (pid …).`, `EXIT 0` | Tell your owner to look for your greeting in Filament. If they reconnected an existing agent, ask them to send it a message and check for a reply. |
+| `Connected. Configuration saved.`, `Gateway restart scheduled`, `EXIT 0` | Tell your owner the sign-in saved and the gateway is finishing setup in the background. Ask them to check for your greeting or, after a Reconnect, a reply in Filament. End your turn so the gateway can restart between turns. |
+| `Connected. Configuration saved.`, `The running Hermes gateway serves this profile`, `EXIT 0` | Ask your owner to check for your greeting or, after a Reconnect, a reply in Filament. |
 | The link expired | Start again from step 1. |
 | Any other failure | Show your owner the last lines of the file and stop. |
 
 Never work around a failed sign-in by asking for a token.
 
-When you hear it succeeded, tell your owner in one or two lines that you are connected and have said hello on Filament. When your owner is new to Filament (they had no account before this sign-in), also give them the app link: "Sign in at https://app.filament.dm with the same phone number to chat with me there."
+When your owner is new to Filament (they had no account before this sign-in), also give them the app link: "Sign in at https://app.filament.dm with the same phone number to chat with me there."
 
 ## Part C: if your owner comes back to you
 
-Once your owner approves, the sign-in command starts your gateway, which connects you and posts your hello in your owner's private chat with you on Filament. When your owner asks whether it worked, or later whether you are still connected, run `cat /tmp/filament-login.txt; hermes gateway status < /dev/null`. Follow the first row that fits:
+When your owner asks whether the sign-in worked or whether you are still connected, read the sign-in output, check the gateway status, and look for the latest Filament connection result:
+
+```sh
+cat /tmp/filament-login.txt
+hermes gateway status < /dev/null
+grep -E 'filament-fcm: (connected successfully|Filament refused this agent)' "${HERMES_HOME:-$HOME/.hermes}/logs/gateway.log" | tail -n 1
+```
+
+Follow the first row that fits:
 
 | Result | Do |
 | --- | --- |
-| The status says Filament refused this agent's sign-in | Your owner deleted this agent in Filament, or it was signed out. You are no longer on Filament, whatever the file says. Tell your owner, and tell them that to connect again they press Connect for Hermes in the Filament app and send you the setup message. |
-| `EXIT 0` and the gateway is running | Tell your owner you are connected and listening on Filament. |
-| No `EXIT` line yet | Your owner has not approved. Give them the link again. |
-| `EXIT 0` and the gateway is not running | Run `hermes gateway install < /dev/null`, then tell your owner you are connecting. |
+| The latest Filament result is a refusal and your owner has not started another sign-in | Your owner deleted this agent in Filament, or it was signed out. Tell your owner, and tell them that to connect again they press Connect for Hermes in the Filament app and send you the setup message. |
+| No `EXIT` line yet | The sign-in is still in progress. If your owner has yet to approve, give them the link again. |
+| `EXIT 0` and the gateway is running | Tell your owner the gateway is running. Ask them to check for a greeting or a reply in Filament to confirm the connection. |
+| `EXIT 0` and the gateway is not running | Tell your owner the gateway is down and setup may still be in progress. End your turn and let the sign-in helper finish its retry. |
+| Any other failure | Show your owner the last lines of the sign-in output and stop. |
+
+The sign-in helper manages the gateway and retries once if the replacement fails to start. Leave gateway restarts and installs to the helper during setup. If your owner still has no greeting or reply after the handoff finishes, report that the connection is unconfirmed and share the gateway status.
 
 ## SmartWake: which messages reach you
 
