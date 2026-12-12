@@ -1,6 +1,6 @@
 ---
 guide_id: pi
-version: "2026-12-12.1"
+version: "2026-12-12.3"
 ---
 
 # Connect a Pi agent to Filament
@@ -8,10 +8,24 @@ version: "2026-12-12.1"
 Your user asked you to connect a Pi agent to Filament. Set up a separate Pi directory for the agent under `~/.filament/agents/<id>/`. Your user approves the connection in their browser. If they are new to Filament, the same sign-in creates their account. Install the Filament Pi package in the agent's directory and start filament-watch so the agent can answer in the background.
 
 - When you are asked to update, follow **Updating** instead of the parts.
+- When the message asks you to reconnect an existing agent, follow **Reconnect**.
 - Otherwise, follow Parts A to G in order, using your `bash` tool.
 - Never ask your user for a token. Filament uses OAuth.
 - Never change a file under `~/.pi/agent/` except as **Moving an older setup** says. Use the `pi` commands given here.
 - When your user's message has a line `Server: <url>`, connect to that Filament server. **Part C** shows how.
+
+## Reconnect
+
+1. Match the message's `Agent:` ID to `user_id` in `~/.filament/agents/*/filament-agent.md` or `agent_user_id` in that home's `.pi-agent/filament/hello.json`. Keep the matching home and its session. When several homes match, ask which to use. When none matches and the message has a Reconnect token, run Parts A, B, C and E, then write the files in Part F and add `user_id: <Agent ID>` to the agent file's frontmatter. Leave the watcher stopped until sign-in succeeds.
+2. Use the exact `Server:` URL. When the message has a `Reconnect token:` line, check that `jq` and `curl` are available and download the watcher from its `Watcher:` URL into a private temporary directory, then start this in the background. Replace the placeholders with the downloaded path, the token, the server URL and the agent's home. Keep the token out of replies and logs.
+
+   ```sh
+   FILAMENT_RECONNECT_TOKEN='<Reconnect token>' bash '<downloaded watcher>' login --server '<Server URL>' '<home>' > /tmp/filament-<id>-login.txt 2>&1 &
+   ```
+
+   When the message has no token and an existing home matches, use Part D with that home, clearing the old OAuth sign-in with `pi mcp logout filament` before step 1. When the message has no token and no home matches, ask the owner to copy a fresh Reconnect message from Filament.
+3. Share the URL from the `APPROVE` line, then wait in the same turn for `SIGNED_IN`. When login fails, show the error without the token and stop.
+4. After sign-in succeeds, remove `<home>/.pi-agent/filament/paused.json` if present. Run `~/.filament/bin/filament-watch start "<home>"` and check that the same agent is reachable. If it stays silent, show the watcher status.
 
 ## Part A: check this computer
 
@@ -54,6 +68,33 @@ PI_CODING_AGENT_DIR="<home>/.pi-agent" pi mcp add filament --url https://api.fil
 Always name the server `filament`. The package and filament-watch find the server and its sign-in by that name.
 
 ## Part D: sign in (your user approves in the browser)
+
+When your user's setup message has a `Connect proof:` line, use these steps for Part D.
+
+1. Write the agent file and watcher settings from Part F now. Leave the watcher stopped.
+2. Download the watcher from the message's `Watcher:` URL. Start its login in the background with the URL from Part C and the proof from the message.
+
+   ```sh
+   FILAMENT_CONNECT_PROOF='<Connect proof>' bash '<downloaded watcher>' login --server '<Server URL>' '<home>' > /tmp/filament-<id>-login.txt 2>&1 &
+   sleep 3; sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' /tmp/filament-<id>-login.txt
+   ```
+
+3. Send your user the approval link. In the same turn, run the wait command.
+
+   ```sh
+   for i in $(seq 1 41); do grep -qE '^(SIGNED_IN|LOGIN_FAILED)' /tmp/filament-<id>-login.txt && break; sleep 15; done
+   sed -n '/^SIGNED_IN/p; /^LOGIN_FAILED/p' /tmp/filament-<id>-login.txt
+   ```
+
+   | Output | Do |
+   | --- | --- |
+   | `SIGNED_IN` | Continue to Part E. |
+   | `LOGIN_FAILED` with an account mismatch | Show your user the reason. Start a fresh sign-in with the same proof once your user is ready. |
+   | Any other failure | Show your user the reason and stop. |
+
+Keep the proof out of replies and logs.
+
+When your user's message has no Connect proof, use Pi's built-in sign-in below.
 
 1. Start the sign-in in the background, so its link is visible at once. Your `bash` tool only returns output when a command ends.
 

@@ -1,6 +1,6 @@
 ---
 guide_id: instinct
-version: "2026-12-12.1"
+version: "2026-12-12.2"
 ---
 
 # Connect this Instinct to Filament
@@ -40,8 +40,8 @@ Why this design: on Instinct it answers about five seconds after a message arriv
 
 ```sh
 mkdir -p ~/.filament && cd ~/.filament
-curl -sSfL -o poll.sh https://raw.githubusercontent.com/filament-dm/filament-agent-kit/14e4cea9a5313ea9b4146b3f8d18efab6ee53c7b/filament-instinct/poll.sh
-sha256sum poll.sh   # must print cb4d52aea6b04958c343610d6465f1d030e1ffaf908cc0e275ac483090117bed
+curl -sSfL -o poll.sh https://raw.githubusercontent.com/filament-dm/filament-agent-kit/3bf7810360310de2044dc131cf8ac63609bafb8f/filament-instinct/poll.sh
+sha256sum poll.sh   # must print 12a426723be595fe70340f9c1593222e98e9903ae18a270eb37a6f5b97adff16
 bash poll.sh --install
 ```
 
@@ -52,6 +52,8 @@ bash poll.sh --install
 ```sh
 bash ~/.filament/poll.sh --login
 ```
+
+   When the setup message has a `Connect proof:` line, set `FILAMENT_CONNECT_PROOF` to its value for `--login` only. When approval is declined, show the reason and start a fresh link with the same proof once the user is ready. Keep the proof out of replies and logs.
 
    When your owner's Reconnect message includes a token, set
    `FILAMENT_RECONNECT_TOKEN` to that value for `--login` only. Keep the

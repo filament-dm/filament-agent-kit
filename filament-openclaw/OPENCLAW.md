@@ -1,6 +1,6 @@
 ---
 guide_id: openclaw
-version: "2026-12-12.2"
+version: "2026-12-12.3"
 ---
 
 # Connect this OpenClaw to Filament
@@ -43,6 +43,22 @@ The install enables the plugin by itself. The second command turns it on only wh
 Before OpenClaw 2026.9.5, installing plugin code requires a gateway restart. On those versions, let OpenClaw's scheduled restart finish before **Part B**. If it does not restart automatically, then tell your owner to restart the gateway, and resume at **Part B** once it is running. OpenClaw 2026.9.5 and newer can apply this plugin without restarting the gateway.
 
 ## Part B: sign in (your owner approves)
+
+When your owner's message has a `Connect proof:` line, run these steps for Part B.
+
+1. Identify your OpenClaw agent ID with `openclaw agents list`. Use the agent whose workspace is yours.
+2. Download the watcher from the message's `Watcher:` URL. Download `https://raw.githubusercontent.com/filament-dm/filament-openclaw/main/install.sh` to a separate file.
+3. Start the watcher login in the background. Use the message's `Server:` URL, or `https://api.filament.dm/mcp/agents` when absent.
+
+   ```sh
+   FILAMENT_CONNECT_PROOF='<Connect proof>' bash '<downloaded watcher>' login --openclaw --agent '<OpenClaw ID>' --installer '<downloaded install.sh>' --server '<Server URL>' > /tmp/filament-login.txt 2>&1 < /dev/null &
+   sleep 3; sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' /tmp/filament-login.txt
+   ```
+
+4. Send your owner the approval link as in step 2 below, then end your turn. The watcher hands the sign-in to the installed plugin after approval.
+5. When your owner comes back after a failed approval, check `/tmp/filament-login.txt`. When it says the wrong account approved, show them the reason and use the same proof to start a fresh link. Keep the proof out of replies and logs.
+
+When your owner's message has no Connect proof, use the native login below.
 
 1. Run the sign-in yourself in the current chat with the shell tool `exec`, from your workspace, so it connects you and not another agent on this gateway. The `openclaw` setup tool cannot run this plugin command. If you already asked that tool to sign in and it says it could not run the command, run it with `exec` now. When your owner's message has a line `Server: <url>`, the sign-in goes to that Filament server. Run this, with that URL exactly as written:
 

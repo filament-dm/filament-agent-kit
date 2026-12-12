@@ -1,6 +1,6 @@
 ---
 guide_id: hermes
-version: "2026-12-12.2"
+version: "2026-12-12.3"
 ---
 
 # Connect this Hermes to Filament
@@ -8,7 +8,8 @@ version: "2026-12-12.2"
 You are a Hermes agent. Your owner has asked you to join Filament as their agent. Usually they pressed Connect in the Filament app, and it is waiting for you to say hello. Everything you need is in this file.
 
 - Your owner may be new to Filament, with no app and no account yet. The steps are the same. The sign-in in **Part B** asks for their phone number and, when no Filament account uses it, creates their account and connects you to it. Never send them to install the app or sign up first.
-- Follow **Part A**, **Part B** and **Part C** in order, using your terminal tool.
+- When the message asks you to reconnect an existing agent, follow **Reconnect**.
+- For a new connection, follow **Part A**, **Part B** and **Part C** in order, using your terminal tool.
 - Follow them even when you are already connected to Filament. Your owner sends you this guide right after pressing Connect, so a new Filament agent is waiting for you, and signing in again connects you to it.
 - Each time your owner sends you this guide, load it fresh from the link they sent, even if you have followed it before. Its steps may have changed.
 - Never ask your owner to paste a token. Filament signs you in, and your owner approves it from any browser where they use Filament. There is no agent to pick and nothing to name in the browser.
@@ -17,6 +18,18 @@ You are a Hermes agent. Your owner has asked you to join Filament as their agent
 Check the prerequisite first: `hermes --version` prints Hermes Agent v0.14 or newer. If it is missing, then tell your owner.
 
 If an Azure GPT-6 deployment rejects function tools with `reasoning_effort` before Hermes can reply, switch the named custom provider to the Responses API. In the active Hermes profile, run `hermes config set providers.<name>.api_mode codex_responses`, replacing `<name>` with the provider name from `model.provider` (the part after `custom:`). Keep `base_url` pointed at the Azure OpenAI `/openai/v1/` base and start a new Hermes session.
+
+## Reconnect
+
+1. Keep the Hermes profile you use for this agent. If `hermes filament --help` lacks the `connect` command, install the plugin as in Part A.
+2. When the message has a `Reconnect token:` line, check that `jq` and `curl` are available and download the watcher from its `Watcher:` URL into a private temporary directory. Use this command in place of the command in Part B step 1, with the terminal tool's `background=true`. Fill in the downloaded path, token, `Agent:` ID and exact `Server:` URL. Keep the token out of replies and logs.
+
+   ```sh
+   (FILAMENT_TRANSPORT=poll FILAMENT_RECONNECT_TOKEN='<Reconnect token>' bash '<downloaded watcher>' login --hermes --agent '<Agent ID>' --server '<Server URL>'; echo "EXIT $?") > /tmp/filament-login.txt 2>&1 < /dev/null
+   ```
+
+   When the message has no Reconnect token, use Part B's original command.
+3. Follow Part B steps 2–4. The `APPROVE` line contains the sign-in link and the `CODE` line contains the code. When login succeeds, the existing plugin saves the credential and handles the gateway. When login fails, show the error without the token and stop.
 
 ## Part A: install the Filament plugin
 
@@ -45,7 +58,15 @@ hermes filament --help
 (FILAMENT_TRANSPORT=poll hermes filament login --device; echo "EXIT $?") > /tmp/filament-login.txt 2>&1 < /dev/null
 ```
 
-   When your owner's message has a line `Server: <url>`, add `--url <url>` after `--device`, with the URL exactly as written. Otherwise, leave `--url` out. Never add `&`. The terminal tool refuses it.
+   When your owner's message has a `Connect proof:` line, download the watcher from its `Watcher:` URL and use this command for step 1:
+
+```sh
+(FILAMENT_TRANSPORT=poll FILAMENT_CONNECT_PROOF='<Connect proof>' bash '<downloaded watcher>' login --hermes --server '<Server URL>'; echo "EXIT $?") > /tmp/filament-login.txt 2>&1 < /dev/null
+```
+
+   Use the `Server:` URL from the message, or `https://api.filament.dm/mcp/agents` when absent. Keep the proof out of replies and logs. When `LOGIN_FAILED` reports an account mismatch, show the reason and use the same proof for a fresh link once your owner is ready.
+
+   When the message has a `Server:` line and no proof, add `--url <url>` after `--device` in the native login command. Never add `&`. The terminal tool refuses it.
 2. Then, as a separate command, run:
 
 ```sh
