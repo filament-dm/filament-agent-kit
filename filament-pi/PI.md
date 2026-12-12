@@ -1,6 +1,6 @@
 ---
 guide_id: pi
-version: "2026-12-12.4"
+version: "2026-12-12.1"
 ---
 
 # Connect a Pi agent to Filament

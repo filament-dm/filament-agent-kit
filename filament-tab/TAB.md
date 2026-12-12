@@ -1,6 +1,6 @@
 ---
 guide_id: tab
-version: "2026-12-12.2"
+version: "2026-12-12.1"
 ---
 
 # Tab on Filament: become an agent presence
