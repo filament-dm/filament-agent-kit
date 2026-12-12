@@ -317,6 +317,8 @@ class FakeFilament:
         # (None: never approved), or an error that ends the sign-in.
         self.pending_polls = 1
         self.device_error = None
+        self.device_error_description = None
+        self.device_requests = []
         self.registered = []
         self.token_polls = []
         self.granted_user_id = "@a:x"
@@ -382,6 +384,7 @@ class FakeFilament:
                 if form.get("client_id") != "cl_1":
                     return self._send(400, {"error": "invalid_client"})
                 if path == "/device_authorization":
+                    fake.device_requests.append(form)
                     return self._send(200, {"device_code": "dev_secret", "user_code": "BCDF-GHJK",
                                             "verification_uri": f"{fake.url}/device",
                                             "verification_uri_complete": f"{fake.url}/device?user_code=BCDF-GHJK",
@@ -391,7 +394,8 @@ class FakeFilament:
                     if form.get("device_code") != "dev_secret":
                         return self._send(400, {"error": "invalid_grant"})
                     if fake.device_error:
-                        return self._send(400, {"error": fake.device_error})
+                        return self._send(400, {"error": fake.device_error,
+                                                "error_description": fake.device_error_description})
                     if fake.pending_polls is None or len(fake.token_polls) <= fake.pending_polls:
                         return self._send(400, {"error": "authorization_pending"})
                     return self._send(200, {"access_token": "fmcp_testtoken", "token_type": "Bearer",
@@ -1182,6 +1186,7 @@ class WatchTests(unittest.TestCase):
         self.assertIn("SIGNED_IN abcd1234", proc.stdout)
         # First Connect has no previous identity to verify.
         self.assertEqual(self.server.calls, [])
+        self.assertNotIn("reconnect_token", self.server.device_requests[0])
         # Typed by its name, so the server reconnects or makes a Claude agent.
         self.assertEqual(self.server.registered[0]["client_name"], "Claude Code (filament-watch)")
         self.assertEqual(self.server.token_polls[-1]["grant_type"], "urn:ietf:params:oauth:grant-type:device_code")
@@ -1291,6 +1296,19 @@ class WatchTests(unittest.TestCase):
         proc = self.login(str(home))
         self.assertEqual(proc.returncode, 1)
         self.assertIn("LOGIN_FAILED the sign-in was declined", proc.stdout)
+        self.assertFalse((self.state / "token").exists())
+
+    def test_reconnect_sends_only_the_device_authorization_proof_and_reports_denial(self):
+        home = self.use_home()
+        proof = "opaque+proof&value="
+        self.server.device_error = "access_denied"
+        self.server.device_error_description = "That approval was for a different agent."
+        proc = self.login(str(home), env={**self.env, "FILAMENT_RECONNECT_TOKEN": proof})
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(self.server.device_requests[0]["reconnect_token"], proof)
+        self.assertNotIn("reconnect_token", self.server.token_polls[0])
+        self.assertIn("LOGIN_FAILED That approval was for a different agent.", proc.stdout)
+        self.assertNotIn(proof, proc.stdout + proc.stderr)
         self.assertFalse((self.state / "token").exists())
 
     def test_login_needs_a_home(self):

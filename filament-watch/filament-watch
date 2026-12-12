@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-12.1"
+WATCH_VERSION="2026-12-12.2"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -76,6 +76,7 @@ Usage: filament-watch [command] [path]
            (APPROVE <link>), keeps the token in its home and gives it to
            Claude Code or Codex for the agent's server. --server <URL>
            for another Filament; a running watcher starts again on it.
+           FILAMENT_RECONNECT_TOKEN carries the proof for Reconnect.
   install  Start it now and each time you log in (macOS).
   uninstall  Stop starting it at login, and stop it.
   migrate  Move an older agent (its agent file ~/.filament/agents/<name>.md,
@@ -2750,6 +2751,9 @@ register_server() {
 
 sign_in_cmd() {
   local url code client client_id user_code link interval expires deadline token expected actual err restart=0
+  local reconnect_token="${FILAMENT_RECONNECT_TOKEN:-}" description
+  local device_args=()
+  unset FILAMENT_RECONNECT_TOKEN
   [ -n "${AGENT_HOME:-}" ] || die "login needs the agent's home; run filament-watch start once to move it into one"
   read_config
   [ "$ENGINE" != pi ] || die "a Pi agent signs in from Pi, not from filament-watch"
@@ -2771,8 +2775,14 @@ sign_in_cmd() {
       redirect_uris: ["http://127.0.0.1:8765/callback"]}')")
   client_id=$(oauth_field client_id)
   [ -n "$client_id" ] || sign_in_failed "Filament at $url didn't take the sign-in (HTTP $code)"
-  code=$(oauth_post /device_authorization --data-urlencode "client_id=$client_id" \
-    --data-urlencode "scope=filament:agent:control")
+  device_args=(--data-urlencode "client_id=$client_id" --data-urlencode "scope=filament:agent:control")
+  if [ -n "$reconnect_token" ]; then
+    (umask 077 && printf '%s' "$reconnect_token" > "$LOGIN_TMP/.reconnect_token") ||
+      sign_in_failed "couldn't prepare the reconnect"
+    device_args+=(--data-urlencode "reconnect_token@$(native_path "$LOGIN_TMP/.reconnect_token")")
+  fi
+  code=$(oauth_post /device_authorization "${device_args[@]}")
+  rm -f "$LOGIN_TMP/.reconnect_token"
   link=$(oauth_field verification_uri_complete)
   [ -n "$link" ] || link=$(oauth_field verification_uri)
   user_code=$(oauth_field user_code)
@@ -2802,7 +2812,13 @@ sign_in_cmd() {
     case $err in
       '' | authorization_pending) ;;
       slow_down) interval=$((interval + 5)) ;;
-      access_denied) sign_in_failed "the sign-in was declined" ;;
+      access_denied)
+        description=$(oauth_field error_description)
+        if [ -n "$reconnect_token" ]; then
+          description=${description//"$reconnect_token"/[redacted]}
+        fi
+        sign_in_failed "${description:-the sign-in was declined}"
+        ;;
       expired_token) break ;;
       *) sign_in_failed "Filament ended the sign-in: $err" ;;
     esac

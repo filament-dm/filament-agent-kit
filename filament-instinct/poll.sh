@@ -306,7 +306,11 @@ def login(wait):
                 return 2
             with state_guard():
                 wr('oauth_client', client_id, mode=0o600)
-        dev = oauth_post('/device_authorization', {'client_id': client_id, 'scope': 'filament:agent:control'})
+        fields = {'client_id': client_id, 'scope': 'filament:agent:control'}
+        reconnect_token = os.environ.pop('FILAMENT_RECONNECT_TOKEN', '')
+        if reconnect_token:
+            fields['reconnect_token'] = reconnect_token
+        dev = oauth_post('/device_authorization', fields)
         if dev.get('error') == 'invalid_client':
             remove('oauth_client')
             print('LOGIN_FAILED stale client; run --login again')
@@ -349,7 +353,8 @@ def login(wait):
             time.sleep(max(st.get('interval', 5), 5))
             continue
         if err not in ('authorization_pending', 'slow_down'):
-            print('LOGIN_FAILED {}'.format(err))
+            description = res.get('error_description') if err == 'access_denied' else None
+            print('LOGIN_FAILED {}'.format(description or err))
             with state_guard():
                 if same_login(st):
                     remove('login.json')

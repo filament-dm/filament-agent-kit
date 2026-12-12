@@ -39,6 +39,33 @@ class Connector(unittest.TestCase):
         self.children = []
         self.detached = set()
 
+    def test_device_login_uses_optional_reconnect_proof_and_reports_denial(self):
+        self.server.scenarios['register'].append({'result': {'client_id': 'test-client'}})
+        self.server.scenarios['device_authorization'].extend([{
+            'result': {'device_code': 'test-device', 'verification_uri': 'https://example.org/device',
+                       'user_code': 'TEST', 'expires_in': 600}
+        }] * 2)
+        self.server.scenarios['token'].append({
+            'status': 400, 'result': {'error': 'access_denied',
+                                      'error_description': 'That approval came from a different account.'}
+        })
+        command = ['bash', str(self.state / 'poll.sh'), '--login']
+        first_connect_env = dict(self.env)
+        first_connect_env.pop('FILAMENT_RECONNECT_TOKEN', None)
+        subprocess.run(command, env=first_connect_env, capture_output=True, check=True, timeout=10)
+        proof = 'opaque+proof&value='
+        result = subprocess.run(command, env=dict(self.env, FILAMENT_RECONNECT_TOKEN=proof),
+                                capture_output=True, check=True, text=True, timeout=10)
+        self.assertNotIn(proof, result.stdout + result.stderr)
+        forms = [call['args'] for call in self.server.calls if call['tool'] == 'device_authorization']
+        self.assertNotIn('reconnect_token', forms[0])
+        self.assertEqual(forms[1]['reconnect_token'], proof)
+        result = subprocess.run(command + ['--wait'], env=self.env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn('LOGIN_FAILED That approval came from a different account.', result.stdout)
+        self.assertEqual(self.read('token'), 'fixture-credential')
+        self.assertNotIn('reconnect_token', self.server.calls[-1]['args'])
+
     def tearDown(self):
         # Discover all keeper/successor pids from the test's own state only.
         self.collect_pids()
