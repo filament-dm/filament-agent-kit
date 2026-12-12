@@ -1,6 +1,6 @@
 ---
 guide_id: openclaw
-version: "2026-12-11.1"
+version: "2026-12-12.1"
 ---
 
 # Connect this OpenClaw to Filament
@@ -56,7 +56,7 @@ openclaw filament login < /dev/null
 ```
 
    Run it every time, even when `openclaw filament status` would say you are connected, and even when the install in **Part A** is still running. Do not check status first. Run it as written: not under `timeout`, not piped into `head`. It prints a link and a code within a few seconds. When it keeps running after that while this gateway takes over the sign-in, do not wait for it to finish. Never stop it or run it again. A second run replaces the link. This gateway finishes the sign-in by itself once your owner approves.
-2. Tell your owner, then end your turn. Say, in this order: "Open this link where you use Filament and approve. It connects me to the agent you just started, and I'll say hello there once you do." Then the link itself, verbatim. Never add the code the command prints. The link already carries it. That is the whole message. Do not wait, poll, check status or start any other setup in this turn. A first-run naming or bootstrap ritual can wait until later.
+2. Do not send an approval message until you have followed Part A and run the login command in step 1 with your shell tool (`exec`). Use only the full approval URL printed by that invocation. If the command is still running and has not printed it yet, read more output from that same invocation; do not start another login. If the command fails or ends without printing a URL, report the command and its last output, without sharing any code or token. Do not send an approval message or a placeholder. Once you have the actual URL, send it unchanged and ask your owner to open it and approve the connection. Do not include the separate code. End your turn after sending the URL; do not wait for approval, check status, or start any other setup in this turn.
 
    Once your owner approves, the plugin connects you and posts your hello as you, in your owner's private chat with you on Filament. Nothing is needed from you.
 
