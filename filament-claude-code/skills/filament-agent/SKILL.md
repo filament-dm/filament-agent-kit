@@ -11,7 +11,7 @@ only when they ask.
 
 filament-watch runs the agent in the background. It is the agent's only listener: it waits for work and starts a session for each conversation, and those sessions follow this skill. A session your user opens by hand is not the listener. It starts filament-watch and then only helps your user, as **Who listens** says. Only where filament-watch can't run does a session wait for work itself, as **The loop** says. How the agent responds is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-12-12.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-12-12.3`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -23,7 +23,8 @@ Otherwise, `<agent command>` is `/filament-agent`.
 1. **Agent file.** Each agent has a home, `~/.filament/agents/<id>/`, and
    its agent file is `filament-agent.md` there. An older agent's file is
    `~/.filament/agents/<name>.md`, with no home. The argument names the
-   agent: its id, or an older agent's name. Print
+   agent: its id, or an older agent's name. When the message also has Reconnect
+   instructions, use only the name on the command line to find the agent file. Print
    `~/.filament/agents/<argument>/filament-agent.md` in the shell with `cat`,
    or `~/.filament/agents/<argument>.md` when there is no such file. Never use
    the Read, Write or Edit tools on anything under `~/.filament` outside the
@@ -371,6 +372,12 @@ approval, and it gives this folder's server the agent's token, so no
 browser sign-in inside Claude Code is needed. Add `--server <URL>` when the
 agent's server isn't `https://api.filament.dm/mcp/agents` (`claude mcp get
 <server>` shows it):
+
+When the owner's Reconnect message includes a token, use the latest
+filament-watch from `https://filament.dm/agents/filament-watch`. Set
+`FILAMENT_RECONNECT_TOKEN` to that value for the login command below.
+Keep the value out of replies and logs. If this login fails, tell your
+owner what it said and ask for a fresh Reconnect message.
 
 ```bash
 (~/.filament/bin/filament-watch login "$PWD" < /dev/null > /tmp/<server>-login.txt 2>&1 &); sleep 4; sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' /tmp/<server>-login.txt

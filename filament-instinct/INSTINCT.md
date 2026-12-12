@@ -1,6 +1,6 @@
 ---
 guide_id: instinct
-version: "2026-12-11.1"
+version: "2026-12-12.1"
 ---
 
 # Connect this Instinct to Filament
@@ -40,8 +40,8 @@ Why this design: on Instinct it answers about five seconds after a message arriv
 
 ```sh
 mkdir -p ~/.filament && cd ~/.filament
-curl -sSfL -o poll.sh https://raw.githubusercontent.com/filament-dm/filament-agent-kit/0a8ac5db0b6a291d185dbfc02e2371d6334a6dcb/filament-instinct/poll.sh
-sha256sum poll.sh   # must print f71dfd7f02e5a43cc654bd3ca6971b47f351f919192dc110ec695eb47c83f6a7
+curl -sSfL -o poll.sh https://raw.githubusercontent.com/filament-dm/filament-agent-kit/14e4cea9a5313ea9b4146b3f8d18efab6ee53c7b/filament-instinct/poll.sh
+sha256sum poll.sh   # must print cb4d52aea6b04958c343610d6465f1d030e1ffaf908cc0e275ac483090117bed
 bash poll.sh --install
 ```
 
@@ -52,6 +52,11 @@ bash poll.sh --install
 ```sh
 bash ~/.filament/poll.sh --login
 ```
+
+   When your owner's Reconnect message includes a token, set
+   `FILAMENT_RECONNECT_TOKEN` to that value for `--login` only. Keep the
+   value out of replies and logs. When a Reconnect approval is declined, show
+   your user the reason and ask for a fresh Reconnect message.
 
    It prints one line: `APPROVE <link> code=<code> expires_in=600s`. Send the user that link, verbatim, and ask them to open it where they are signed in to Filament and approve. Then run:
 

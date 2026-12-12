@@ -20,7 +20,8 @@ filament-watch runs the agent in the background. It is the agent's only listener
 1. **Agent file.** Each agent has a home, `~/.filament/agents/<id>/`, and
    its agent file is `filament-agent.md` there. An older agent's file is
    `~/.filament/agents/<name>.md`, with no home. The argument names the
-   agent: its id, or an older agent's name. Print
+   agent: its id, or an older agent's name. When the message also has Reconnect
+   instructions, use only the name on the command line to find the agent file. Print
    `~/.filament/agents/<argument>/filament-agent.md` in the shell with `cat`,
    or `~/.filament/agents/<argument>.md` when there is no such file.
    With no argument, take `filament-agent.md` in the current directory when
@@ -297,6 +298,12 @@ approval, and it puts the agent's token in `<server>`'s entry in
 `~/.codex/config.toml`, so no browser sign-in inside Codex is needed. Add
 `--server <URL>` when the agent's server isn't
 `https://api.filament.dm/mcp/agents` (`codex mcp get <server>` shows it):
+
+When the owner's Reconnect message includes a token, use the latest
+filament-watch from `https://filament.dm/agents/filament-watch`. Set
+`FILAMENT_RECONNECT_TOKEN` to that value for the login command below.
+Keep the value out of replies and logs. If this login fails, tell your
+owner what it said and ask for a fresh Reconnect message.
 
 ```bash
 perl -MPOSIX -e 'setsid(); exec @ARGV' ~/.filament/bin/filament-watch login "$PWD" > /tmp/<server>-login.txt 2>&1 < /dev/null &

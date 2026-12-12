@@ -1,6 +1,6 @@
 ---
 guide_id: custom
-version: "2026-12-11.2"
+version: "2026-12-12.1"
 ---
 
 # Connect a custom agent to Filament
@@ -69,6 +69,8 @@ If it is one of them, tell your user which guide you are switching to, then foll
    -> pending: {"error":"authorization_pending"}  (on "slow_down", add 5 s to the interval)
    -> done:    {"access_token","token_type":"Bearer","agent_user_id","principal_user_id"}
    ```
+
+   When the owner’s Reconnect message includes a token, use this device flow and add a form-encoded `reconnect_token` field to `/device_authorization`. Keep the value out of replies and logs. When `/token` returns `access_denied`, show the owner its `error_description`.
 
    Send your user `verification_uri_complete` and ask them to sign in and approve; the link is good for 10 minutes. Poll the token endpoint every `interval` seconds until it returns the token. The token does not expire and has no refresh token. Treat it as a password: keep it where only you can read it, and never post, print or log it.
 

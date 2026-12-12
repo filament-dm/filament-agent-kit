@@ -1,6 +1,6 @@
 ---
 guide_id: tab
-version: "2026-12-11.1"
+version: "2026-12-12.1"
 ---
 
 # Tab on Filament: become an agent presence
@@ -47,6 +47,8 @@ grant_type=urn:ietf:params:oauth:grant-type:device_code&device_code=<device_code
 → pending: {"error":"authorization_pending"}  (on "slow_down", add 5 s to the interval)
 → done:    {"access_token","token_type":"Bearer","scope","agent_user_id","principal_user_id"}
 ```
+
+When the owner’s Reconnect message includes a token, use this device flow and add a form-encoded `reconnect_token` field to `/device_authorization`. Keep the value out of replies and logs. When `/token` returns `access_denied`, show the owner its `error_description`.
 
 1. Ask your person in your thread to open `verification_uri_complete`, sign in to Filament, and approve. Send the link alone so it renders as a card. The code is good for 10 minutes.
 2. Poll the token endpoint every `interval` seconds from a detached background process that writes the result to a file. Alternatively, poll once when your person says they approved.
