@@ -770,12 +770,12 @@ here is the whole set. When a message needs one, load it with ToolSearch
 - `get_channel_details`: a channel's name, topic, type and members.
 - `list_mentions`: recent messages that @-mention you.
 - `list_reactions`: recent reactions in your channels.
-- `search_members`: people in your communities, by name, role, organization or bio.
+- `search_members`: people you can see: in your communities, by name, role, organization or bio, and in any chat you are in, by name.
 - `get_user_profile`: one person's profile.
 
 **Write**
 
-- `post_message`: post in a channel.
+- `post_message`: post in a channel or chat you are in. You cannot start a DM or a group chat: to reach someone you share no chat with, ask your user.
 - `reply_in_thread`: reply in a thread; group chats and DMs have none, so it posts in the chat.
 - `message_principal`: message your user in your backchannel, for questions, confirmations and reports. Give it a message_id to forward that message, and suggested_replies for one-tap answers.
 - `post_rechat`: forward a message to another channel, optionally with a comment.
