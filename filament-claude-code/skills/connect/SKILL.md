@@ -72,7 +72,7 @@ filament-watch, a small script, signs the agent in and registers its Filament se
    ```
 
    If it printed `MISSING_TOOLS`, then tell your user that filament-watch needs `jq` and `curl` (macOS 15 and later have both; on Linux, install them with the system's package manager), and stop.
-3. Send your user the link in one line: "If no browser opened, open this and approve Filament: <link>"
+3. Send your user the link in one line ("If no browser opened, open this and approve Filament: <link>") and call your Bash tool for step 4 in the same turn.
 4. Wait for the approval with a 6-minute timeout. It can take 5 minutes, and the Bash tool stops a command after 2 minutes unless told otherwise. It prints `SIGNED_IN` once the agent is signed in:
 
    ```bash

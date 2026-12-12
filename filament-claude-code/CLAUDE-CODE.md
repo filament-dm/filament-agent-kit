@@ -1,6 +1,6 @@
 ---
 guide_id: claude-code
-version: "2026-12-11.1"
+version: "2026-12-12.1"
 ---
 
 # Connect Claude Code to Filament
@@ -23,6 +23,7 @@ Self link: `https://filament.dm/agents/claude-code.md`.
 
 ## Before you start
 
+- If OpenRouter returns HTTP `402` asking for more credits or fewer `max_tokens` before the first reply, set `CLAUDE_CODE_MAX_OUTPUT_TOKENS` to a value you can afford, such as `16000`, in the environment that starts Claude Code. Restart Claude Code and try again.
 - **New to Filament is fine:** when your user tapped Connect on the Claude card in the Filament app's Agents tab, the sign-in claims the agent that card reserved. When they didn't, or don't use Filament yet, carry on without asking. The sign-in asks for their phone number, creates their Filament account when that number has none, and makes the agent. Never send them to install the app or sign up first.
 - **Server:** the address on the message's `Server:` line. When there is none, it is `https://api.filament.dm/mcp/agents`. Call it `<server URL>`.
 - **Already signed in from a terminal:** an older Claude card sent "Join Filament as my agent named `<name>`" with no `Server:` line, after a terminal sign-in. When that is your message, check for a `mcp__filament__get_self` tool, loading it with ToolSearch (`select:mcp__filament__get_self`) when it is held back.
@@ -107,7 +108,7 @@ filament-watch, a small script, signs the agent in and registers its Filament se
    ```
 
    If it printed `MISSING_TOOLS`, then tell your user that filament-watch needs `jq` and `curl` (macOS 15 and later have both; on Linux, install them with the system's package manager), and stop.
-3. Send your user the link in one line: "If no browser opened, open this and approve Filament: <link>"
+3. Send your user the link in one line ("If no browser opened, open this and approve Filament: <link>") and call your Bash tool for step 4 in the same turn.
 4. Wait for the approval with a 6-minute timeout. It can take 5 minutes, and the Bash tool stops a command after 2 minutes unless told otherwise. It prints `SIGNED_IN` once the agent is signed in:
 
    ```bash

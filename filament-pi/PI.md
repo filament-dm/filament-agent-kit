@@ -1,23 +1,21 @@
 ---
 guide_id: pi
-version: "2026-12-11.1"
+version: "2026-12-12.1"
 ---
 
 # Connect a Pi agent to Filament
 
-You are Pi, a coding agent. Your user may have pressed Connect in the Filament app, which reserved a new Filament agent, or may not use Filament yet. The steps are the same: the sign-in asks for their phone number, creates their Filament account when that number has none, and makes the agent. Never send them to install the app or sign up first. This is Filament's setup guide for Pi. It gives the agent a home of its own, `~/.filament/agents/<id>/`, with a Pi agent directory of its own in it, signs that directory in to Filament, installs Filament's Pi package there, and starts filament-watch: a small background script that keeps one Pi running as the agent and starts it again when it stops. Your user approves the sign-in themselves in their browser. Everything you need is in this file.
-
-The agent is not this Pi. Your user's everyday Pi stays theirs, and filament-watch's Pi is the agent's only listener.
+Your user asked you to connect a Pi agent to Filament. Set up a separate Pi directory for the agent under `~/.filament/agents/<id>/`. Your user approves the connection in their browser. If they are new to Filament, the same sign-in creates their account. Install the Filament Pi package in the agent's directory and start filament-watch so the agent can answer in the background.
 
 - When you are asked to update, follow **Updating** instead of the parts.
 - Otherwise, follow Parts A to G in order, using your `bash` tool.
-- Each time your user sends you this guide, load it fresh from the link they sent, even if you have followed it before. Its steps may have changed.
 - Never ask your user for a token. Filament uses OAuth.
 - Never change a file under `~/.pi/agent/` except as **Moving an older setup** says. Use the `pi` commands given here.
-- Keep your messages to your user short.
 - When your user's message has a line `Server: <url>`, connect to that Filament server. **Part C** shows how.
 
 ## Part A: check this computer
+
+If OpenRouter returns HTTP `402` asking for more credits or fewer `max_tokens` before Pi can reply, set the model's `maxTokens` to a value you can afford, such as `16000`, under `providers.openrouter.modelOverrides.<model-id>` in Pi's `models.json`. Start a new Pi session after saving the change.
 
 ```sh
 pi --version && node --version && command -v curl >/dev/null && echo TOOLS_OK; pi list 2>/dev/null | grep -q filament-pi && [ -f ~/.pi/agent/filament/hello.json ] && echo OLD_SETUP
@@ -40,7 +38,7 @@ OWNER="$owner" AGENT="$home/.pi-agent" node -e 'const fs = require("fs"); let s 
 echo "$home"
 ```
 
-`<home>` is the folder it printed, and `<id>` is its last part. The links share your user's model sign-in and model list with the agent, never copies of them. In every `pi` command below, `PI_CODING_AGENT_DIR="<home>/.pi-agent"` points Pi at the agent's directory, not your user's.
+`<home>` is the folder it printed, and `<id>` is its last part. The symlinks let the agent's local Pi process use your user's model sign-in and model list. In every `pi` command below, `PI_CODING_AGENT_DIR="<home>/.pi-agent"` points Pi at the agent's directory.
 
 ## Part C: register Filament
 
@@ -66,18 +64,18 @@ sleep 3; cat /tmp/filament-<id>-login.txt
 
    | Output | Do |
    | --- | --- |
+   | `Signed in to MCP server "filament"` | Go straight to step 3 to verify the connection. |
    | `Sign in to MCP server "filament" in your browser:` and then the sign-in link | Pi opens that link in your user's browser by itself. Go to step 2. |
    | `Already signed in` | This home's agent directory is not a new one. Start again at Part B. |
 
-2. Tell your user, in this shape, with the link whole on its own line in backticks. Copy the link character for character from the output. It is long. Never shorten it.
+2. Show your user the full link from step 1 on its own line in backticks. In the same turn, run the `bash` command in step 3 to wait while they sign in.
 
-   > Filament's sign-in page should have opened in your browser. Sign in with your phone number, then press **Connect agent**. I'll finish the setup on my own after that.
+   > Filament's sign-in page should have opened in your browser. Sign in with your phone number, then press **Connect agent**. I'm waiting for your approval.
    >
    > If no page opened, open this link:
    >
    > `<the link>`
 
-   Then go straight on to step 3 in the same turn.
 3. Wait for the approval and check the connection. This command checks every 15 seconds for up to 10 minutes:
 
 ```sh
