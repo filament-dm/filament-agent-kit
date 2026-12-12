@@ -1,6 +1,6 @@
 ---
 guide_id: pi
-version: "2026-12-12.5"
+version: "2026-12-12.6"
 ---
 
 # Connect a Pi agent to Filament
@@ -40,7 +40,7 @@ When it printed `OLD_SETUP`, this Pi is still a Filament agent itself, set up by
 
 ## Part B: make the agent's home
 
-Every agent has a home, `~/.filament/agents/<id>/`, named by an id of 8 random letters and digits, never by its name. Make a private agent home and copy the model configuration Pi needs to call the owner's model provider. Copy the configured provider's API-key entry into the agent's own `auth.json` with mode `0600`. Keep model credentials local and out of messages and commands sent to Filament. When the selected model needs a provider OAuth login, have your user run `PI_CODING_AGENT_DIR="<home>/.pi-agent" pi` and use `/login` for their model provider. A separate login lets each Pi refresh its own session.
+Every agent has a private home under `~/.filament/agents/<id>/`. Create the home and a Pi directory there. Copy the three default model preferences from the current Pi settings so the new agent knows which model to use. Leave the owner's `auth.json` and `models.json` in the owner home. A custom `models.json` may contain API keys, so the owner can add any custom endpoint they need directly in the new Pi directory.
 
 ```sh
 (
@@ -52,9 +52,6 @@ Every agent has a home, `~/.filament/agents/<id>/`, named by an id of 8 random l
   owner="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
   mkdir "$home/.pi-agent"
   printf '*\n' > "$home/.pi-agent/.gitignore"
-  if [ -f "$owner/models.json" ]; then
-    cp "$owner/models.json" "$home/.pi-agent/models.json"
-  fi
   node - "$owner" "$home/.pi-agent" <<'NODE'
 const fs = require("node:fs");
 const path = require("node:path");
@@ -67,26 +64,16 @@ for (const key of ["defaultProvider", "defaultModel", "defaultThinkingLevel"]) {
   if (key in settings) defaults[key] = settings[key];
 }
 fs.writeFileSync(path.join(agent, "settings.json"), JSON.stringify(defaults, null, 2));
-
-const authPath = path.join(owner, "auth.json");
-if (fs.existsSync(authPath)) {
-  let auth;
-  try {
-    auth = JSON.parse(fs.readFileSync(authPath, "utf8"));
-  } catch {
-    throw new Error("Unable to read the owner's Pi auth.json.");
-  }
-  const keys = Object.fromEntries(Object.entries(auth).filter(([provider, entry]) =>
-    entry?.type === "api_key" && (!defaults.defaultProvider || provider === defaults.defaultProvider)
-  ));
-  fs.writeFileSync(path.join(agent, "auth.json"), JSON.stringify(keys, null, 2), { mode: 0o600 });
-}
 NODE
   echo "$home"
 )
 ```
 
 `<home>` is the folder it printed, and `<id>` is its last part. If the command fails, then show the error and stop. In every `pi` command in this guide, `PI_CODING_AGENT_DIR="<home>/.pi-agent"` selects the agent's separate Pi directory.
+
+### Authorize the new Pi with its model provider
+
+Ask the owner to open `PI_CODING_AGENT_DIR="<home>/.pi-agent" pi` in a separate terminal and configure the provider there if the agent does not already have its own model login. For OAuth, the owner uses `/login` in that Pi. For API-key access, the owner provisions a separate key with their model provider and configures it directly in the new Pi directory. Ask the owner to send a test message in that separate Pi and confirm it receives a model reply. Keep credentials out of this setup chat. That sign-in is for model requests. Part D is a separate browser approval for the Filament account.
 
 ## Part C: register Filament
 
@@ -256,11 +243,11 @@ End your turn with this message, and nothing after it:
 
 ## Moving an older setup
 
-An older version of this guide made your user's everyday Pi the agent: the `filament` server and Filament's package in `~/.pi/agent`, and the package's state in `~/.pi/agent/filament/`. These steps move that agent into a home of its own under filament-watch, with its sign-in and state, so it stays the same agent and needs no new sign-in.
+An older version of this guide made your user's everyday Pi the agent: the `filament` server and Filament's package in `~/.pi/agent`, and the package's state in `~/.pi/agent/filament/`. These steps move that agent into a home of its own under filament-watch, with its sign-in and state, so it stays the same Filament agent and keeps its Filament sign-in.
 
 Filament's package 0.2.2 and later makes this same move by itself the next time that Pi starts, unless its `filament.json` says `"move": false`. When `~/.pi/agent/filament/paused.json` says `moved to filament-watch`, the agent has moved already: skip these steps.
 
-1. Run Part B's command. `<home>` and `<id>` are the new home's.
+1. Follow Part B, including model-provider authorization for the new Pi directory. `<home>` and `<id>` are the new home's.
 2. Register Filament in the home at the same address, and give it this Pi's Filament sign-in:
 
 ```sh
