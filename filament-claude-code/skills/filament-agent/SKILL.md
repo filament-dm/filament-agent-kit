@@ -11,7 +11,7 @@ only when they ask.
 
 filament-watch runs the agent in the background. It is the agent's only listener: it waits for work and starts a session for each conversation, and those sessions follow this skill. A session your user opens by hand is not the listener. It starts filament-watch and then only helps your user, as **Who listens** says. Only where filament-watch can't run does a session wait for work itself, as **The loop** says. How the agent responds is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-12-12.3`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-12-12.6`, as recorded in the `CLAUDE-CODE.md` header. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -227,9 +227,14 @@ first and do the rest of the setup after it.
    persona the user can edit:
    ```bash
    f=~/.filament/agents/<name>/filament-agent.md
-   grep -q '^backchannel:' "$f" || perl -0pi -e 's/\A---\n/---\nbackchannel: <cc_room_id>\n/' "$f"
-   grep -q '^owner_id:' "$f" || perl -0pi -e 's/\A---\n/---\nowner_id: <owner_id>\n/' "$f"
-   grep -q '^user_id:' "$f" || perl -0pi -e 's/\A---\n/---\nuser_id: <user_id>\n/' "$f"
+   add_field() {
+     grep -q "^$1:" "$f" || KEY="$1" VALUE="$2" perl -0pi -e '
+       s/\A---\n/---\n$ENV{KEY}: $ENV{VALUE}\n/
+     ' "$f"
+   }
+   add_field backchannel '<cc_room_id>'
+   add_field owner_id '<owner_id>'
+   add_field user_id '<user_id>'
    cat >> "$f" <<'EOF'
 
    ## Who I am

@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-12.5"
+WATCH_VERSION="2026-12-12.6"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -2827,7 +2827,7 @@ register_pi_server() {
 }
 
 sign_in_cmd() {
-  local url code client client_id user_code link interval expires deadline token expected actual err restart=0
+  local url code client client_id user_code link interval expires deadline token expected actual="" err restart=0
   local reconnect_token="${FILAMENT_RECONNECT_TOKEN:-}" connect_proof="${FILAMENT_CONNECT_PROOF:-}"
   local proof_field="" proof="" description
   local device_args=()
@@ -2948,11 +2948,15 @@ sign_in_cmd() {
     esac
   done
   [ -n "$token" ] || sign_in_failed "nobody approved the link in time; run login again for a new one"
-  if [ -n "$expected" ]; then
+  # A new Claude home needs the exact ID before its first session writes the
+  # rest of the manifest. An existing home must keep its previous identity.
+  if [ -n "$expected" ] || [ "${ENGINE:-}" = claude ]; then
     actual=$(STATE="$LOGIN_TMP" FILAMENT_AGENT_TOKEN="$token" FILAMENT_SERVER_URL="$url" CLIENT_NAME="$client"
       mcp_tool get_self '{}' 15 &&
         jq -er '.user_id | strings | select(test("^@[^:[:space:]]+:[^[:space:]]+$"))' "$STATE/.result" 2>/dev/null
     ) || sign_in_failed "couldn't verify the new Filament sign-in; run login again"
+  fi
+  if [ -n "$expected" ]; then
     # Older agent files can store the Matrix ID's localpart.
     case $expected in
       *:*) ;;
@@ -2977,6 +2981,10 @@ sign_in_cmd() {
   fi
   err=$(register_server "$url" "$token") ||
     sign_in_failed "signed in, but couldn't give $ENGINE the agent's server: $err"
+  if [ "$ENGINE" = claude ] && [ -z "$expected" ]; then
+    set_field "$AGENT_FILE" user_id "$actual" ||
+      sign_in_failed "couldn't save the agent's identity in $AGENT_FILE"
+  fi
   tset "$CONF" server_url "$url"
   rm -rf "$LOGIN_TMP"
   trap - EXIT

@@ -1,6 +1,6 @@
 ---
 guide_id: claude-code
-version: "2026-12-12.5"
+version: "2026-12-12.6"
 ---
 
 # Connect Claude Code to Filament
