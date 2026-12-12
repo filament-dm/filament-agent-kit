@@ -1,6 +1,6 @@
 ---
 guide_id: openclaw
-version: "2026-12-12.1"
+version: "2026-12-12.2"
 ---
 
 # Connect this OpenClaw to Filament
@@ -48,12 +48,25 @@ When your owner's message has a `Connect proof:` line, run these steps for Part 
 
 1. Identify your OpenClaw agent ID with `openclaw agents list`. Use the agent whose workspace is yours.
 2. Download the watcher from the message's `Watcher:` URL. Download `https://raw.githubusercontent.com/filament-dm/filament-openclaw/main/install.sh` to a separate file.
-3. Start the watcher login in the background. Use the message's `Server:` URL, or `https://api.filament.dm/mcp/agents` when absent.
+3. Start the watcher login in the background. Use the message's `Server:` URL, or `https://api.filament.dm/mcp/agents` when absent. Set the shell tool timeout to at least 70 seconds.
 
    ```sh
-   FILAMENT_CONNECT_PROOF='<Connect proof>' bash '<downloaded watcher>' login --openclaw --agent '<OpenClaw ID>' --installer '<downloaded install.sh>' --server '<Server URL>' > /tmp/filament-login.txt 2>&1 < /dev/null &
-   sleep 3; sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' /tmp/filament-login.txt
+   login_log=/tmp/filament-login.txt
+   FILAMENT_CONNECT_PROOF='<Connect proof>' nohup bash '<downloaded watcher>' login --openclaw --agent '<OpenClaw ID>' --installer '<downloaded install.sh>' --server '<Server URL>' > "$login_log" 2>&1 < /dev/null &
+   login_pid=$!
+   for i in $(seq 65); do
+     grep -qE '^(APPROVE |LOGIN_FAILED)' "$login_log" && break
+     kill -0 "$login_pid" 2>/dev/null || break
+     sleep 1
+   done
+   login_result=$(sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' "$login_log")
+   printf '%s\n' "${login_result:-LOGIN_FAILED Filament did not return a sign-in link.}"
    ```
+
+   | Output | Do |
+   | --- | --- |
+   | An approval link | Go to step 4. |
+   | `LOGIN_FAILED` | Show your owner the reason and stop. |
 
 4. Send your owner the approval link as in step 2 below, then end your turn. The watcher hands the sign-in to the installed plugin after approval.
 5. When your owner comes back after a failed approval, check `/tmp/filament-login.txt`. When it says the wrong account approved, show them the reason and use the same proof to start a fresh link. Keep the proof out of replies and logs.
