@@ -1,6 +1,6 @@
 ---
 guide_id: pi
-version: "2026-12-12.1"
+version: "2026-12-12.2"
 ---
 
 # Connect a Pi agent to Filament
@@ -23,7 +23,7 @@ Your user asked you to connect a Pi agent to Filament. Set up a separate Pi dire
    FILAMENT_RECONNECT_TOKEN='<Reconnect token>' bash '<downloaded watcher>' login --server '<Server URL>' '<home>' > /tmp/filament-<id>-login.txt 2>&1 &
    ```
 
-   When the message has no token and an existing home matches, use Part D with that home, clearing the old OAuth sign-in with `pi mcp logout filament` before step 1. When the message has no token and no home matches, ask the owner to copy a fresh Reconnect message from Filament.
+   When the message has no token and an existing home matches, clear the old OAuth sign-in with `PI_CODING_AGENT_DIR="<home>/.pi-agent" pi mcp logout filament` before step 1 of **Part D**. When the message has no token and no home matches, ask the owner to copy a fresh Reconnect message from Filament.
 3. Share the URL from the `APPROVE` line, then wait in the same turn for `SIGNED_IN`. When login fails, show the error without the token and stop.
 4. After sign-in succeeds, remove `<home>/.pi-agent/filament/paused.json` if present. Run `~/.filament/bin/filament-watch start "<home>"` and check that the same agent is reachable. If it stays silent, show the watcher status.
 

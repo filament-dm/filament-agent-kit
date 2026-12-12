@@ -1,0 +1,23 @@
+import os
+import re
+import subprocess
+import unittest
+from pathlib import Path
+
+
+GUIDE = Path(__file__).resolve().parents[1] / "filament-pi" / "PI.md"
+
+
+class PiGuideTests(unittest.TestCase):
+    def test_reconnect_logs_out_only_the_matched_profile(self):
+        reconnect = GUIDE.read_text().split("## Reconnect\n", 1)[1].split("\n## ", 1)[0]
+        command = re.search(r"`([^`]*pi mcp logout filament)`", reconnect).group(1)
+        result = subprocess.run(
+            ["bash", "-c", 'pi() { printf "%s\\n" "$PI_CODING_AGENT_DIR" "$*"; }\n'
+             + command.replace("<home>", "/matched agent")],
+            env={**os.environ, "PI_CODING_AGENT_DIR": "/everyday profile"},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(result.stdout.splitlines(), ["/matched agent/.pi-agent", "mcp logout filament"])
