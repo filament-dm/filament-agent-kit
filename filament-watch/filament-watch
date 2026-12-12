@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-12.2"
+WATCH_VERSION="2026-12-12.3"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -74,9 +74,10 @@ Usage: filament-watch [command] [path]
            program.
   login    Sign the agent in to Filament: prints a link to approve
            (APPROVE <link>), keeps the token in its home and gives it to
-           Claude Code or Codex for the agent's server. --server <URL>
+           Claude Code, Codex or Pi for the agent's server. --server <URL>
            for another Filament; a running watcher starts again on it.
            FILAMENT_RECONNECT_TOKEN carries the proof for Reconnect.
+           --hermes --agent <Matrix ID> reconnects the current Hermes profile.
   install  Start it now and each time you log in (macOS).
   uninstall  Stop starting it at login, and stop it.
   migrate  Move an older agent (its agent file ~/.filament/agents/<name>.md,
@@ -2716,7 +2717,7 @@ toml_str() { jq -n --arg s "$1" '$s'; }
 
 # Puts the agent's server, with its token, where the engine's sessions find it.
 register_server() {
-  local url=$1 token=$2 bin file
+  local url=$1 token=$2 bin file tmp
   case $ENGINE in
     claude)
       bin=${FILAMENT_WATCH_CLAUDE:-${CLAUDE_CODE_EXECPATH:-$CLAUDE_BIN}}
@@ -2743,7 +2744,16 @@ register_server() {
       chmod 600 "$file" 2>/dev/null
       ;;
     pi)
-      echo "a Pi agent reads its sign-in from its own settings; sign it in from Pi"
+      file="$AGENT_DIR/.pi-agent/mcp.json"
+      tmp=$(mktemp "$(dirname "$file")/.filament-mcp.XXXXXX") || return 1
+      if { if [ -s "$file" ]; then cat "$file"; else printf '{}'; fi; } |
+        jq --arg server "$SERVER" --arg url "$url" --slurpfile grant "$LOGIN_TMP/.oauth" '
+          .mcpServers[$server] |= ((. // {}) + {url: $url} |
+            .headers.Authorization = ("Bearer " + $grant[0].access_token))
+        ' > "$tmp" && mv -f "$tmp" "$file"; then
+        return 0
+      fi
+      rm -f "$tmp"
       return 1
       ;;
   esac
@@ -2754,10 +2764,33 @@ sign_in_cmd() {
   local reconnect_token="${FILAMENT_RECONNECT_TOKEN:-}" description
   local device_args=()
   unset FILAMENT_RECONNECT_TOKEN
-  [ -n "${AGENT_HOME:-}" ] || die "login needs the agent's home; run filament-watch start once to move it into one"
-  read_config
-  [ "$ENGINE" != pi ] || die "a Pi agent signs in from Pi, not from filament-watch"
-  url=${LOGIN_SERVER:-$(conf server_url "https://api.filament.dm/mcp/agents")}
+  command -v jq >/dev/null 2>&1 || die "needs jq"
+  command -v curl >/dev/null 2>&1 || die "needs curl"
+  if [ "$LOGIN_HERMES" = 1 ]; then
+    [ -n "$reconnect_token" ] && [ -n "$LOGIN_AGENT" ] ||
+      die "Hermes login requires a Reconnect proof and --agent"
+    command -v hermes >/dev/null 2>&1 || die "needs hermes"
+    client="Hermes (filament-watch)"
+    expected=$LOGIN_AGENT
+    url=${LOGIN_SERVER:-https://api.filament.dm/mcp/agents}
+  else
+    [ -n "${AGENT_HOME:-}" ] || die "login needs the agent's home; run filament-watch start once to move it into one"
+    read_config
+    expected=$(field "$AGENT_FILE" user_id) || sign_in_failed "couldn't read the agent's identity; run login again"
+    case $ENGINE in
+      codex) client="Codex (filament-watch)" ;;
+      claude) client="Claude Code (filament-watch)" ;;
+      pi)
+        [ -n "$reconnect_token" ] || die "use Pi to sign in for Connect; watcher login for Pi requires a Reconnect proof"
+        [ -d "$AGENT_DIR/.pi-agent" ] || die "no Pi agent directory"
+        if [ -z "$expected" ]; then
+          expected=$(jq -r '.agent_user_id // empty' "$AGENT_DIR/.pi-agent/filament/hello.json" 2>/dev/null)
+        fi
+        client="Pi (filament-watch)"
+        ;;
+    esac
+    url=${LOGIN_SERVER:-$(conf server_url "https://api.filament.dm/mcp/agents")}
+  fi
   url=${url%/}
   case $url in
     https://* | http://127.0.0.1:* | http://127.0.0.1/* | http://localhost:* | http://localhost/*) ;;
@@ -2767,8 +2800,6 @@ sign_in_cmd() {
   LOGIN_TMP=$(mktemp -d "${TMPDIR:-/tmp}/filament-watch-login.XXXXXX") ||
     sign_in_failed "couldn't create temporary sign-in files"
   trap 'rm -rf "$LOGIN_TMP"' EXIT
-  # The server takes the agent's type from this name.
-  if [ "$ENGINE" = codex ]; then client="Codex (filament-watch)"; else client="Claude Code (filament-watch)"; fi
   # The device grant uses no redirect, but the server asks for one.
   code=$(oauth_post /register -H 'content-type: application/json' --data-binary "$(jq -nc --arg n "$client" \
     --arg g "$DEVICE_GRANT" '{client_name: $n, token_endpoint_auth_method: "none", grant_types: [$g],
@@ -2793,9 +2824,14 @@ sign_in_cmd() {
   # Kept out of curl's arguments, where any process could read it. Git Bash
   # leaves a path after "name@" as it is, so a native curl gets C:\... .
   (umask 077 && printf '%s' "$(oauth_field device_code)" > "$LOGIN_TMP/.device_code")
-  [ -s "$LOGIN_TMP/.device_code" ] && [ -n "$link" ] || sign_in_failed "Filament gave no sign-in link (HTTP $code)"
+  if [ ! -s "$LOGIN_TMP/.device_code" ] || [ -z "$link" ]; then
+    if [ -n "$reconnect_token" ] && [ "$(oauth_field error)" = invalid_grant ]; then
+      sign_in_failed "this Reconnect request has ended; start again from Filament"
+    fi
+    sign_in_failed "Filament gave no sign-in link (HTTP $code)"
+  fi
   printf 'APPROVE %s\nCODE %s\n' "$link" "$user_code"
-  if [ -z "${FILAMENT_WATCH_NO_BROWSER:-}" ]; then
+  if [ "$LOGIN_HERMES" = 0 ] && [ -z "${FILAMENT_WATCH_NO_BROWSER:-}" ]; then
     if [ "$(uname)" = Darwin ]; then open "$link" >/dev/null 2>&1 &
     elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$link" >/dev/null 2>&1 &
     fi
@@ -2824,7 +2860,6 @@ sign_in_cmd() {
     esac
   done
   [ -n "$token" ] || sign_in_failed "nobody approved the link in time; run login again for a new one"
-  expected=$(field "$AGENT_FILE" user_id) || sign_in_failed "couldn't read the agent's identity; run login again"
   if [ -n "$expected" ]; then
     actual=$(STATE="$LOGIN_TMP" FILAMENT_AGENT_TOKEN="$token" FILAMENT_SERVER_URL="$url" CLIENT_NAME="$client"
       mcp_tool get_self '{}' 15 &&
@@ -2837,15 +2872,22 @@ sign_in_cmd() {
     esac
     [ "$actual" = "$expected" ] || sign_in_failed "approved in a browser signed in to a different Filament account; reconnect and approve as the account that owns this agent"
   fi
-  rm -rf "$LOGIN_TMP"
-  trap - EXIT
+  if [ "$LOGIN_HERMES" = 1 ]; then
+    # Use the plugin's own persistence and gateway handoff for this profile.
+    printf '%s\n' "$token" | hermes filament connect -p --url "$url"
+    return $?
+  fi
   install_canonical
   load_agent "$AGENT_HOME"
-  (umask 077 && printf '%s\n' "$token" > "$STATE/token.tmp.$$") && mv "$STATE/token.tmp.$$" "$STATE/token" ||
-    sign_in_failed "couldn't save the sign-in in $STATE"
-  tset "$CONF" server_url "$url"
+  if [ "$ENGINE" != pi ]; then
+    (umask 077 && printf '%s\n' "$token" > "$STATE/token.tmp.$$") && mv "$STATE/token.tmp.$$" "$STATE/token" ||
+      sign_in_failed "couldn't save the sign-in in $STATE"
+  fi
   err=$(register_server "$url" "$token") ||
     sign_in_failed "signed in, but couldn't give $ENGINE the agent's server: $err"
+  tset "$CONF" server_url "$url"
+  rm -rf "$LOGIN_TMP"
+  trap - EXIT
   # A watcher already running waits through its engine; started again, it
   # uses the new sign-in.
   { watch_pid >/dev/null || sup_pid >/dev/null; } && restart=1
@@ -2870,11 +2912,15 @@ main() {
   JSON=0
   ALL=0
   LOGIN_SERVER=""
+  LOGIN_HERMES=0
+  LOGIN_AGENT=""
   while [ $# -gt 0 ]; do
     arg=$1
     case $arg in
       --json) case $CMD in status | start | stop | migrate) JSON=1 ;; *) usage >&2; exit 2 ;; esac ;;
       --all) [ "$CMD" = migrate ] || { usage >&2; exit 2; }; ALL=1 ;;
+      --hermes) [ "$CMD" = login ] || { usage >&2; exit 2; }; LOGIN_HERMES=1 ;;
+      --agent) [ "$CMD" = login ] && [ $# -gt 1 ] || { usage >&2; exit 2; }; LOGIN_AGENT=$2; shift ;;
       --server) [ "$CMD" = login ] && [ $# -gt 1 ] || { usage >&2; exit 2; }; LOGIN_SERVER=$2; shift ;;
       *) [ -z "$path" ] || { usage >&2; exit 2; }; path=$arg ;;
     esac
@@ -2889,7 +2935,12 @@ main() {
     exit 0
   fi
   if [ "$CMD" = login ]; then
-    load_agent "${path:-$(default_path)}" preview
+    if [ "$LOGIN_HERMES" = 1 ]; then
+      [ -z "$path" ] || die "Hermes login uses the active Hermes profile"
+    else
+      [ -z "$LOGIN_AGENT" ] || die "--agent is for Hermes login"
+      load_agent "${path:-$(default_path)}" preview
+    fi
     sign_in_cmd
     return
   fi

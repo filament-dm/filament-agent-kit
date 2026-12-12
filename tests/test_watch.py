@@ -1311,6 +1311,52 @@ class WatchTests(unittest.TestCase):
         self.assertNotIn(proof, proc.stdout + proc.stderr)
         self.assertFalse((self.state / "token").exists())
 
+    def test_pi_reconnect_updates_the_same_homes_mcp_server(self):
+        home = self.use_home(picked=False, user_id="@a:x")
+        self.conf.write_text(self.conf.read_text().replace("engine=claude", "engine=pi"))
+        settings = home / ".pi-agent" / "mcp.json"
+        settings.parent.mkdir()
+        settings.write_text(json.dumps({"mcpServers": {
+            "filament-tester": {"url": "https://old.example/mcp", "headers": {"Other": "header"}},
+            "other": {"url": "https://other.example/mcp"},
+        }}))
+        proof = "pi+proof"
+        proc = self.login(str(home), env={**self.env, "FILAMENT_RECONNECT_TOKEN": proof})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.server.registered[0]["client_name"], "Pi (filament-watch)")
+        self.assertEqual(self.server.device_requests[0]["reconnect_token"], proof)
+        self.assertNotIn("reconnect_token", self.server.token_polls[0])
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+        self.assertEqual(json.loads(settings.read_text())["mcpServers"], {
+            "filament-tester": {"url": f"{self.server.url}/mcp",
+                                "headers": {"Other": "header", "Authorization": "Bearer fmcp_testtoken"}},
+            "other": {"url": "https://other.example/mcp"},
+        })
+        if not WINDOWS:
+            self.assertEqual(settings.stat().st_mode & 0o777, 0o600)
+
+    def test_hermes_reconnect_passes_only_the_verified_access_token_to_the_plugin(self):
+        hermes = self.fake_dir / "hermes"
+        hermes.write_text(
+            '#!/usr/bin/env bash\nread -r token\n'
+            'test "$token" = fmcp_testtoken && test -z "${FILAMENT_RECONNECT_TOKEN:-}" && '
+            'printf "%s\\n" "$@" > "${0}.args"\n', newline="\n"
+        )
+        hermes.chmod(0o755)
+        proof = "hermes+proof"
+        env = {**self.env, "PATH": str(self.fake_dir) + os.pathsep + self.env["PATH"],
+               "FILAMENT_RECONNECT_TOKEN": proof}
+        proc = self.login("--hermes", "--agent", "@a:x", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("APPROVE ", proc.stdout)
+        self.assertNotIn(proof, proc.stdout + proc.stderr)
+        self.assertEqual(self.server.registered[0]["client_name"], "Hermes (filament-watch)")
+        self.assertEqual(self.server.device_requests[0]["reconnect_token"], proof)
+        self.assertNotIn("reconnect_token", self.server.token_polls[0])
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+        self.assertEqual(hermes.with_suffix(".args").read_text().splitlines(),
+                         ["filament", "connect", "-p", "--url", f"{self.server.url}/mcp"])
+
     def test_login_needs_a_home(self):
         proc = self.login()
         self.assertEqual(proc.returncode, 1)
