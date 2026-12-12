@@ -22,6 +22,7 @@ class ClaudeConnectTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "new agent"
             home.mkdir()
+            (home / ".setup-login").write_text("APPROVE https://old.test\nLOGIN_FAILED expired\n")
             watcher = Path(tmp) / "watcher"
             watcher.write_text(
                 'test -z "${FILAMENT_RECONNECT_TOKEN:-}" || exit 10\n'
@@ -42,3 +43,17 @@ class ClaudeConnectTests(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "http://localhost:1234/device?user_code=BCDF-GHJK")
+
+    def test_agent_frontmatter_insertion_preserves_crlf(self):
+        skill = (CLAUDE / "skills/filament-agent/SKILL.md").read_text()
+        commands = skill.split("   add_field() {\n", 1)[1].split('   cat >> "$f"', 1)[0]
+        commands = "add_field() {\n" + commands
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = Path(tmp) / "filament-agent.md"
+            original = b"---\r\nuser_id: existing\r\n---\r\n# Agent\r\n"
+            agent.write_bytes(original)
+            subprocess.run(["bash", "-c", 'f="$1"\n' + commands, "bash", str(agent)], check=True)
+            self.assertEqual(
+                agent.read_bytes(),
+                original.replace(b"user_id:", b"owner_id: <owner_id>\r\nbackchannel: <cc_room_id>\r\nuser_id:"),
+            )

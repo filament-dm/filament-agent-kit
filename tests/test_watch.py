@@ -304,6 +304,7 @@ class FakeFilament:
         self.wake_hold = 0
         self.wake_requests = 0
         self.calls = []
+        self.agent_token = "fmcp_testtoken"
         self.status_for_poll = 200
         self.initialize_error = None
         self.initialized_status = 202
@@ -415,7 +416,7 @@ class FakeFilament:
                     if fake.health_status != 200:
                         return self._send(fake.health_status, {})
                     return self._send(200, {"ok": True, "health": {"status": body.get("status")}})
-                if self.headers.get("authorization") != "Bearer fmcp_testtoken":
+                if self.headers.get("authorization") != f"Bearer {fake.agent_token}":
                     return self._send(401, {})
                 method = body.get("method")
                 if method == "initialize":
@@ -1916,6 +1917,26 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(status["state"], "stopped")
         self.assertIsNone(status["refused"])
 
+    def test_foreground_run_clears_a_previous_refusal_after_a_successful_poll(self):
+        home = self.use_home()
+        agent_file = home / "filament-agent.md"
+        self.server.status_for_poll = 401
+        refused = self.run_watch(self.token_env(), "run", str(home))
+        self.assertEqual(refused.returncode, 3, refused.stderr)
+        self.assertTrue((self.state / "refused").exists())
+        self.assertIn("refused:", agent_file.read_text())
+
+        self.server.status_for_poll = 200
+        self.server.agent_token = "fmcp_new"
+        accepted = self.run_watch({**self.token_env(), "FILAMENT_AGENT_TOKEN": self.server.agent_token},
+                                  "run", str(home))
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertFalse((self.state / "refused").exists())
+        self.assertNotIn("refused:", agent_file.read_text())
+        status = json.loads(self.run_watch(self.env, "status", "--json", str(home)).stdout)
+        self.assertEqual(status["state"], "stopped")
+        self.assertIsNone(status["refused"])
+
     def desktop_env(self):
         env = {**self.token_env()}
         env.pop("FILAMENT_WATCH_EXIT_IDLE")
@@ -2237,21 +2258,31 @@ class PiTests(unittest.TestCase):
             **windows_env(base),
         }
 
-    def begin(self, *args, env=None):
+    def begin(self, *args, env=None, foreground=False):
         """Runs the watcher as the desktop app does: `start` on macOS and
         Linux, `run` on Windows, where the app keeps it as its child. It is
         stopped when the test ends."""
         env = env or self.env
         stop = lambda: subprocess.run([BASH, str(self.watch), "stop", *args], env=env,
                                       capture_output=True, text=True, timeout=30 * SLOW)
-        if WINDOWS:
+        if WINDOWS or foreground:
             # Its log is its stderr, which the app writes to the state folder.
             state = Path(args[0] if args else self.folder) / ".filament-watch"
             state.mkdir(parents=True, exist_ok=True)
             with open(state / "log", "ab") as log:
                 proc = subprocess.Popen([BASH, str(self.watch), "run", *args], env=env, stdin=subprocess.DEVNULL,
                                         stdout=subprocess.DEVNULL, stderr=log)
-            self.addCleanup(lambda: (stop(), end_tree(proc)))
+            if WINDOWS:
+                self.addCleanup(lambda: (stop(), end_tree(proc)))
+            else:
+                def stop_foreground():
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=10)
+                    finally:
+                        end_tree(proc)
+
+                self.addCleanup(stop_foreground)
             return
         proc = subprocess.run([BASH, str(self.watch), "start", *args], env=env,
                               capture_output=True, text=True, timeout=30 * SLOW)
@@ -2394,6 +2425,9 @@ class PiTests(unittest.TestCase):
         self.assertEqual(len(self.started()), 1)
 
     def test_a_new_pi_credential_can_start_after_a_refused_one(self):
+        state = self.folder / ".filament-watch"
+        state.mkdir()
+        (state / "refused").write_text("2026-12-12T00:00:00Z\n")
         pi_dir = self.folder / ".pi-agent"
         pause = pi_dir / "filament/paused.json"
         pause.parent.mkdir()
@@ -2405,8 +2439,9 @@ class PiTests(unittest.TestCase):
         (pi_dir / "mcp-auth.json").write_text(json.dumps({
             f"mcp__filament|{url}": {"tokens": {"access_token": "fmcp_new"}},
         }))
-        self.begin()
+        self.begin(foreground=True)
         self.assertTrue(self.wait_for(lambda: self.started()))
+        self.assertTrue(self.wait_for(lambda: not (state / "refused").exists()))
 
     def test_pi_exit_after_refusal_does_not_restart_pi(self):
         proc = run([BASH, str(self.watch), "run"], env={

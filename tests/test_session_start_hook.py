@@ -298,6 +298,15 @@ class CodexSessionStartHookTests(SessionStartHookTests.__base__):
         self.assertEqual(self.run_codex_hook(self.other), "")
         self.assertEqual(self.watch_calls(), [])
 
+    def test_refused_agent_allows_a_fresh_connect_in_the_same_folder(self):
+        home_agent_file(self.home, "k7q2m9xd", self.folder, extra="refused: 2026-11-30T10:00:00Z\n")
+        out = json.loads(self.run_codex_hook(self.folder))
+        context = out["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(self.watch_calls(), [])
+        self.assertIn("If the agent still exists, they can use Reconnect", context)
+        self.assertIn("fresh Connect request", context)
+        self.assertIn("create a separate home and start a new device sign-in", context)
+
     def test_older_agents_move_into_homes_after_a_codex_chat_opens_too(self):
         legacy_agent_file(self.home, "sprocket", "filament-sprocket", self.other)
         began = time.time()

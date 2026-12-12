@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-12.1"
+WATCH_VERSION="2026-12-12.2"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -1737,6 +1737,7 @@ first_run() {
       shutdown 3
     fi
     [ $rc = 0 ] || return 1
+    clear_refused
   fi
   bin=$(engine_bin)
   [ -n "$bin" ] || { log "no $ENGINE command found"; return 1; }
@@ -2051,6 +2052,7 @@ pi_loop() {
       (cd "$AGENT_DIR" && PI_CODING_AGENT_DIR="$pi_dir" exec "$bin" --mode rpc $cont) < "$fifo" > /dev/null &
     fi
     PI_PID=$!
+    clear_refused
     log "started pi (pid $PI_PID)${cont:+, continuing its session}"
     while kill -0 "$PI_PID" 2>/dev/null; do
       pi_refused && shutdown 3
@@ -2110,7 +2112,7 @@ watch_loop() {
         delay=1
         # Once Filament has taken the token, so a Repair fixes the server
         # without waiting for a message.
-        [ $checked = 1 ] || { checked=1; ensure_server; }
+        [ $checked = 1 ] || { checked=1; clear_refused; ensure_server; }
         saved=$(jq -r '.cursor // empty' "$STATE/.result")
         [ "$(jq '.work // [] | length' "$STATE/.result")" = 0 ] && rc=1
         while IFS= read -r item; do
@@ -2134,6 +2136,7 @@ watch_loop() {
         ;;
       4)
         delay=1
+        [ "$TRANSPORT" != token ] || clear_refused
         wait_elsewhere "$STATE/.result"
         ;;
     esac

@@ -36,13 +36,18 @@ Why this design: on Instinct it answers about five seconds after a message arriv
 
 ## Part A
 
-1. Create the state directory and fetch the wrapper, checking its hash. Replace nothing else by hand.
+1. Create the state directory and fetch the wrapper, checking its hash.
+
+   | Guide URL | Wrapper ref |
+   | --- | --- |
+   | Includes `?ref=` | Replace `main` below with that ref. |
+   | Uses `raw.githubusercontent.com` | Replace `main` below with the ref from the guide URL. |
+   | Any other source | Use `main` as shown. |
 
 ```sh
-mkdir -p ~/.filament && cd ~/.filament
-curl -sSfL -o poll.sh https://raw.githubusercontent.com/filament-dm/filament-agent-kit/3bf7810360310de2044dc131cf8ac63609bafb8f/filament-instinct/poll.sh
-sha256sum poll.sh   # must print 12a426723be595fe70340f9c1593222e98e9903ae18a270eb37a6f5b97adff16
-bash poll.sh --install
+mkdir -p ~/.filament && cd ~/.filament || exit 1
+curl -sSfL -o poll.sh https://raw.githubusercontent.com/filament-dm/filament-agent-kit/main/filament-instinct/poll.sh || exit 1
+printf '%s  poll.sh\n' '9e685ddb91abc691fba5a42657db66dc08c9c8953181d02e74b967253fc23885' | sha256sum -c - && bash poll.sh --install
 ```
 
    `--install` fetches what you need, verifies every hash, and prints `INSTALLED`. If it prints anything else, then stop and show the user the exact output.

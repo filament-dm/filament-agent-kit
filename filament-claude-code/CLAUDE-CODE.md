@@ -118,7 +118,8 @@ filament-watch, a small script, signs the agent in and registers its Filament se
    command -v jq curl >/dev/null || { echo MISSING_TOOLS; exit 1; }
    umask 077
    curl -fsSL --max-time 20 -o "<home>/.setup-watch" "<watcher URL>" || exit 1
-   nohup env -u FILAMENT_RECONNECT_TOKEN bash "<home>/.setup-watch" login --server "<server URL>" "<home>" </dev/null >"<home>/.setup-login" 2>&1 &
+   : > "<home>/.setup-login" || exit 1
+   nohup env -u FILAMENT_RECONNECT_TOKEN bash "<home>/.setup-watch" login --server "<server URL>" "<home>" </dev/null >>"<home>/.setup-login" 2>&1 &
    login_pid=$!
    for i in $(seq 65); do
      if grep -qE '^(APPROVE |LOGIN_FAILED)' "<home>/.setup-login"; then

@@ -324,6 +324,8 @@ def login(wait):
         if not dev.get('device_code'):
             if connect_proof and dev.get('error') == 'invalid_grant':
                 print('LOGIN_FAILED this Connect request has ended; copy a new setup message from Filament')
+            elif reconnect_token and dev.get('error') == 'invalid_grant':
+                print('LOGIN_FAILED this Reconnect request has ended; start again from Filament')
             else:
                 print('LOGIN_FAILED device {}'.format(dev.get('error', 'no device_code')))
             return 2

@@ -73,6 +73,20 @@ class Connector(unittest.TestCase):
         self.assertNotIn('reconnect_token', self.server.calls[-1]['args'])
         self.assertNotIn('connect_proof', self.server.calls[-1]['args'])
 
+    def test_device_login_explains_an_expired_reconnect_token(self):
+        self.server.scenarios['register'].append({'result': {'client_id': 'test-client'}})
+        self.server.scenarios['device_authorization'].append({
+            'status': 400, 'result': {'error': 'invalid_grant'},
+        })
+        env = dict(self.env, FILAMENT_RECONNECT_TOKEN='expired-proof')
+        env.pop('FILAMENT_CONNECT_PROOF', None)
+        result = subprocess.run(['bash', str(self.state / 'poll.sh'), '--login'], env=env,
+                                capture_output=True, text=True, timeout=10, check=False)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout.strip(),
+                         'LOGIN_FAILED this Reconnect request has ended; start again from Filament')
+        self.assertEqual(self.server.calls[-1]['args']['reconnect_token'], 'expired-proof')
+
     def tearDown(self):
         # Discover all keeper/successor pids from the test's own state only.
         self.collect_pids()
