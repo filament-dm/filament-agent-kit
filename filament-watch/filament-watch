@@ -2717,7 +2717,7 @@ toml_str() { jq -n --arg s "$1" '$s'; }
 
 # Puts the agent's server, with its token, where the engine's sessions find it.
 register_server() {
-  local url=$1 token=$2 bin file tmp
+  local url=$1 token=$2 bin file
   case $ENGINE in
     claude)
       bin=${FILAMENT_WATCH_CLAUDE:-${CLAUDE_CODE_EXECPATH:-$CLAUDE_BIN}}
@@ -2744,19 +2744,32 @@ register_server() {
       chmod 600 "$file" 2>/dev/null
       ;;
     pi)
-      file="$AGENT_DIR/.pi-agent/mcp.json"
-      tmp=$(mktemp "$(dirname "$file")/.filament-mcp.XXXXXX") || return 1
-      if { if [ -s "$file" ]; then cat "$file"; else printf '{}'; fi; } |
-        jq --arg server "$SERVER" --arg url "$url" --slurpfile grant "$LOGIN_TMP/.oauth" '
-          .mcpServers[$server] |= ((. // {}) + {url: $url} |
-            .headers.Authorization = ("Bearer " + $grant[0].access_token))
-        ' > "$tmp" && mv -f "$tmp" "$file"; then
-        return 0
-      fi
-      rm -f "$tmp"
-      return 1
+      register_pi_server "$url"
       ;;
   esac
+}
+
+# Pi's Filament listener reads mcp-auth.json directly, independently of Pi's
+# MCP transport. Stage both files before updating either, and preserve other
+# servers and credentials.
+register_pi_server() {
+  local url=$1 dir="$AGENT_DIR/.pi-agent" tmp
+  tmp=$(mktemp -d "$dir/.filament-login.XXXXXX") || return 1
+  if { if [ -s "$dir/mcp.json" ]; then cat "$dir/mcp.json"; else printf '{}'; fi; } |
+    (umask 077 && jq --arg server "$SERVER" --arg url "$url" '
+      .mcpServers[$server] |= ((. // {}) + {url: $url} | del(.headers.Authorization))
+    ' > "$tmp/mcp.json") &&
+    { if [ -s "$dir/mcp-auth.json" ]; then cat "$dir/mcp-auth.json"; else printf '{}'; fi; } |
+    (umask 077 && jq --arg key "mcp__${SERVER}|$url" --slurpfile grant "$LOGIN_TMP/.oauth" '
+      .[$key] = {tokens: ($grant[0] | {access_token, token_type, scope} | with_entries(select(.value != null)))}
+    ' > "$tmp/mcp-auth.json") &&
+    mv -f "$tmp/mcp-auth.json" "$dir/mcp-auth.json" &&
+    mv -f "$tmp/mcp.json" "$dir/mcp.json"; then
+    rmdir "$tmp"
+    return 0
+  fi
+  rm -rf "$tmp"
+  return 1
 }
 
 sign_in_cmd() {

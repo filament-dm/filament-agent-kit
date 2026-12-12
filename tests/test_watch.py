@@ -1313,13 +1313,20 @@ class WatchTests(unittest.TestCase):
 
     def test_pi_reconnect_updates_the_same_homes_mcp_server(self):
         home = self.use_home(picked=False, user_id="@a:x")
-        self.conf.write_text(self.conf.read_text().replace("engine=claude", "engine=pi"))
+        self.conf.write_text(self.conf.read_text().replace("engine=claude", "engine=pi")
+                             .replace("server=filament-tester", "server=filament"))
         settings = home / ".pi-agent" / "mcp.json"
+        auth = settings.with_name("mcp-auth.json")
         settings.parent.mkdir()
+        url = f"{self.server.url}/mcp"
         settings.write_text(json.dumps({"mcpServers": {
-            "filament-tester": {"url": "https://old.example/mcp", "headers": {"Other": "header"}},
+            "filament": {"url": url, "headers": {"Other": "header", "Authorization": "Bearer old"}},
             "other": {"url": "https://other.example/mcp"},
         }}))
+        key = f"mcp__filament|{url}"
+        other = {"tokens": {"access_token": "another-servers-token"}}
+        auth.write_text(json.dumps({key: {"tokens": {"access_token": "old"}},
+                                    "mcp__other|https://other.example/mcp": other}))
         proof = "pi+proof"
         proc = self.login(str(home), env={**self.env, "FILAMENT_RECONNECT_TOKEN": proof})
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -1328,12 +1335,15 @@ class WatchTests(unittest.TestCase):
         self.assertNotIn("reconnect_token", self.server.token_polls[0])
         self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
         self.assertEqual(json.loads(settings.read_text())["mcpServers"], {
-            "filament-tester": {"url": f"{self.server.url}/mcp",
-                                "headers": {"Other": "header", "Authorization": "Bearer fmcp_testtoken"}},
+            "filament": {"url": url, "headers": {"Other": "header"}},
             "other": {"url": "https://other.example/mcp"},
         })
+        self.assertEqual(json.loads(auth.read_text()), {
+            key: {"tokens": {"access_token": "fmcp_testtoken", "token_type": "Bearer"}},
+            "mcp__other|https://other.example/mcp": other,
+        })
         if not WINDOWS:
-            self.assertEqual(settings.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(auth.stat().st_mode & 0o777, 0o600)
 
     def test_hermes_reconnect_passes_only_the_verified_access_token_to_the_plugin(self):
         hermes = self.fake_dir / "hermes"
