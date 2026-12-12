@@ -6,6 +6,7 @@ and answers like Claude Code: a stream-json tool result for a fetch session,
 DELIVERED for a steering dispatcher, a JSON result for a work session.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -233,12 +234,12 @@ with open(fake / "pi.jsonl", "a") as f:
                         "agent_dir": os.environ.get("PI_CODING_AGENT_DIR"),
                         "listener_id": os.environ.get("FILAMENT_WATCH_LISTENER_ID"),
                         "marker": json.loads(marker.read_text()) if marker.exists() else None}) + "\n")
-if os.environ.get("FAKE_PI_EXIT"):
-    sys.exit(1)
 if os.environ.get("FAKE_PI_REFUSED"):
     paused = Path(os.environ["PI_CODING_AGENT_DIR"], "filament")
     paused.mkdir(parents=True, exist_ok=True)
     (paused / "paused.json").write_text(json.dumps({"reason": "credential rejected", "at": 1}))
+if os.environ.get("FAKE_PI_EXIT"):
+    sys.exit(1)
 sys.stdin.read()
 (fake / "pi-eof").write_text("")
 '''
@@ -304,6 +305,8 @@ class FakeFilament:
         self.wake_requests = 0
         self.calls = []
         self.status_for_poll = 200
+        self.initialize_error = None
+        self.initialized_status = 202
         # Tools answered as a server without them answers: unknown tool.
         self.missing_tools = set()
         # Reports to the health endpoint, and what it answers.
@@ -416,10 +419,13 @@ class FakeFilament:
                     return self._send(401, {})
                 method = body.get("method")
                 if method == "initialize":
+                    if fake.initialize_error is not None:
+                        return self._send(200, {"jsonrpc": "2.0", "id": body["id"], "error": {
+                            "code": fake.initialize_error, "message": "Credential rejected"}})
                     return self._send(200, {"jsonrpc": "2.0", "id": body["id"], "result": {
                         "protocolVersion": "2025-03-26"}}, {"mcp-session-id": "s1"})
                 if method == "notifications/initialized":
-                    return self._send(202)
+                    return self._send(fake.initialized_status)
                 params = body["params"]
                 fake.calls.append(params)
                 if params["name"] == "poll_work":
@@ -1867,6 +1873,44 @@ class WatchTests(unittest.TestCase):
 
     # --- What the desktop app relies on (start, stop, status --json) ------------
 
+    def test_a_refusal_during_the_mcp_handshake_stops_before_polling(self):
+        home = self.use_home()
+        self.server.initialized_status = 401
+        proc = self.run_watch(self.token_env(), "run", str(home))
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertEqual(self.server.calls, [])
+
+    def test_a_json_rpc_auth_error_on_initialize_stops_before_polling(self):
+        home = self.use_home()
+        self.server.initialize_error = -32001
+        proc = self.run_watch(self.token_env(), "run", str(home))
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertEqual(self.server.calls, [])
+
+    def test_invalid_device_grant_ends_login_without_saving_credentials(self):
+        home = self.use_home()
+        self.server.device_error = "invalid_grant"
+        proc = self.login(str(home))
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("LOGIN_FAILED Filament ended the sign-in: invalid_grant", proc.stdout)
+        self.assertEqual(len(self.server.token_polls), 1)
+        self.assertFalse((self.state / "token").exists())
+        self.assertEqual(self.mcp_calls(), [])
+
+    def test_foreground_poll_refusal_is_visible_after_the_watcher_exits(self):
+        home = self.use_home()
+        self.server.status_for_poll = 401
+        proc = self.run_watch(self.token_env(), "run", str(home))
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertIn("Reconnect", proc.stderr)
+        status = json.loads(self.run_watch(self.env, "status", "--json", str(home)).stdout)
+        self.assertEqual(status["state"], "refused")
+        self.assertIsNotNone(status["refused"])
+        self.assertEqual(self.login(str(home)).returncode, 0)
+        status = json.loads(self.run_watch(self.env, "status", "--json", str(home)).stdout)
+        self.assertEqual(status["state"], "stopped")
+        self.assertIsNone(status["refused"])
+
     def desktop_env(self):
         env = {**self.token_env()}
         env.pop("FILAMENT_WATCH_EXIT_IDLE")
@@ -2304,14 +2348,16 @@ class PiTests(unittest.TestCase):
         self.assertIn(norm(home / "filament-agent.md"), norm((proj / "APPEND_SYSTEM.md").read_text()))
         self.assertIn("Never call `poll_work`", (proj / "APPEND_SYSTEM.md").read_text())
 
-    def test_a_pi_signed_in_by_oauth_gives_its_folder_that_token(self):
+    def test_a_pi_signed_in_by_oauth_gives_its_folder_that_token_over_a_saved_header(self):
         home = Path(self.env["FILAMENT_AGENTS_DIR"]) / "p1q2r3s4"
         (home / ".pi-agent").mkdir(parents=True)
         (home / "filament-agent.md").write_text(
             f"---\nid: p1q2r3s4\nserver: filament\nengine: pi\ndir: {home}\n---\n# Pi agent\n")
         (home / "filament-watch.conf").write_text(f"engine=pi\nagent=p1q2r3s4\nserver=filament\ndir={home}\n")
         url = "https://api.filament.dm/mcp/agents"
-        (home / ".pi-agent/mcp.json").write_text(json.dumps({"mcpServers": {"filament": {"url": url}}}))
+        (home / ".pi-agent/mcp.json").write_text(json.dumps({"mcpServers": {"filament": {
+            "url": url, "headers": {"Authorization": "Bearer fmcp_old"},
+        }}}))
         (home / ".pi-agent/mcp-auth.json").write_text(json.dumps({f"mcp__filament|{url}": {"tokens": {"access_token": "fmcp_oauth"}}}))
         (home / ".pi/APPEND_SYSTEM.md").parent.mkdir()
         (home / ".pi/APPEND_SYSTEM.md").write_text("mine\n")
@@ -2341,6 +2387,29 @@ class PiTests(unittest.TestCase):
                                capture_output=True, text=True, timeout=30 * SLOW)
         self.assertIn("refused", again.stderr)
         self.assertEqual(len(self.started()), 1)
+
+    def test_a_new_pi_credential_can_start_after_a_refused_one(self):
+        pi_dir = self.folder / ".pi-agent"
+        pause = pi_dir / "filament/paused.json"
+        pause.parent.mkdir()
+        url = "https://api.filament.dm/mcp/agents"
+        pause.write_text(json.dumps({
+            "reason": "credential rejected", "at": 1, "endpoint": url,
+            "fingerprint": hashlib.sha256(b"fmcp_old").hexdigest()[:16],
+        }))
+        (pi_dir / "mcp-auth.json").write_text(json.dumps({
+            f"mcp__filament|{url}": {"tokens": {"access_token": "fmcp_new"}},
+        }))
+        self.begin()
+        self.assertTrue(self.wait_for(lambda: self.started()))
+
+    def test_pi_exit_after_refusal_does_not_restart_pi(self):
+        proc = run([BASH, str(self.watch), "run"], env={
+            **self.env, "FAKE_PI_REFUSED": "1", "FAKE_PI_EXIT": "1",
+        }, text=True, timeout=12 * SLOW)
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertEqual(len(self.started()), 1)
+        self.assertNotIn("starting it again", proc.stderr)
 
     def test_pi_starts_again_and_continues_its_session(self):
         sessions = self.folder / ".pi-agent/sessions/--x--"

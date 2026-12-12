@@ -1,6 +1,6 @@
 ---
 guide_id: pi
-version: "2026-12-12.3"
+version: "2026-12-12.4"
 ---
 
 # Connect a Pi agent to Filament
@@ -247,11 +247,17 @@ perl -MPOSIX -e 'setsid(); exec @ARGV' sh -c 'sleep 5; bash /tmp/filament-watch-
 
 ## If something goes wrong
 
-- **The agent's log or its `/filament` status says `credential rejected` or `refused`:** the sign-in is gone. If the agent was deleted in Filament, your user presses Connect there and sends you its setup message again. Otherwise, sign it in as in Part D, delete `<home>/.pi-agent/filament/paused.json`, then run `~/.filament/bin/filament-watch start "<home>"`.
 - **Your user wants the agent back after the computer restarts:** on a Mac, run `~/.filament/bin/filament-watch install "<home>"`, which starts it now and each time they log in. Elsewhere, run `~/.filament/bin/filament-watch start "<home>"` after a restart.
 - **To see how it runs:** `~/.filament/bin/filament-watch status "<home>"`.
 - **To stop the agent:** `~/.filament/bin/filament-watch stop "<home>"`.
 - **A Pi your user starts on the agent's directory by hand:** it never listens while filament-watch runs the agent, and `/filament` there says `run by filament-watch`.
+
+When the log or `/filament` status says `credential rejected` or `refused`, follow this table.
+
+| Agent in Filament | Do |
+| --- | --- |
+| Still listed | Ask your user to choose **Reconnect** for this agent and follow the app's instructions. Once signed in, run `~/.filament/bin/filament-watch start "<home>"`. |
+| Deleted | Ask your user to choose **Connect** for Pi and send you the setup message. |
 
 ## SmartWake: which messages reach you
 
