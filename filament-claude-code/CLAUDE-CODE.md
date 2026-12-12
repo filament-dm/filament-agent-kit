@@ -1,6 +1,6 @@
 ---
 guide_id: claude-code
-version: "2026-12-12.1"
+version: "2026-12-12.2"
 ---
 
 # Connect Claude Code to Filament
@@ -119,7 +119,7 @@ Never start a second sign-in while you wait for one. Each approval claims an age
 
 Never send your user to the app's connectors panel for this. It doesn't list a folder's server.
 
-If the wait printed `LOGIN_FAILED` or nothing, then tell your user in one line that the sign-in didn't finish, and that they can tell you here when they're ready for a new link. When they say so, run step 2 again. Start the agent only once it is signed in.
+If the wait printed `LOGIN_FAILED` or nothing, then tell your user in one line why the sign-in didn't finish, using the reason and any retry guidance it printed. Ask them to tell you here when they're ready for a new link. When they say so, run step 2 again. Start the agent only once it is signed in.
 
 ## 6. Start the agent
 

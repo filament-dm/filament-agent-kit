@@ -98,7 +98,7 @@ Writing `~/.codex/config.toml` and `~/.filament`, and reaching Filament, are out
    for i in $(seq 72); do grep -q '^SIGNED_IN' /tmp/filament-<id>-login.txt && echo SIGNED_IN && break; grep '^LOGIN_FAILED' /tmp/filament-<id>-login.txt && break; sleep 5; done
    ```
 
-Never start a second sign-in while you wait for one: each approval claims an agent. If the wait printed `LOGIN_FAILED` or nothing, tell your user in one line that the sign-in didn't finish and that they can ask you here to sign **filament-<id>** in again; then run step 2 again. Start the agent only once it is signed in.
+Never start a second sign-in while you wait for one: each approval claims an agent. If the wait printed `LOGIN_FAILED` or nothing, tell your user in one line why the sign-in didn't finish, using the reason and any retry guidance it printed. Ask them to tell you here when they're ready to sign **filament-<id>** in again. When they say so, run step 2 again. Start the agent only once it is signed in.
 
 ## 5. Start the agent
 

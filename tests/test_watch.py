@@ -319,6 +319,7 @@ class FakeFilament:
         self.device_error = None
         self.registered = []
         self.token_polls = []
+        self.granted_user_id = "@a:x"
         handler = self._handler()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -430,6 +431,8 @@ class FakeFilament:
                 elif params["name"] in fake.missing_tools:
                     return self._send(200, {"jsonrpc": "2.0", "id": body["id"], "error": {
                         "code": -32602, "message": f"Unknown tool: {params['name']}"}})
+                elif params["name"] == "get_self":
+                    result = {"user_id": fake.granted_user_id}
                 else:
                     result = {"ok": True}
                 self._send(200, {"jsonrpc": "2.0", "id": body["id"], "result": {
@@ -489,14 +492,15 @@ class WatchTests(unittest.TestCase):
     def canonical(self):
         return Path(self.env["HOME"]) / ".filament/bin/filament-watch"
 
-    def use_home(self, agent_id="abcd1234", body=True, picked=True):
+    def use_home(self, agent_id="abcd1234", body=True, picked=True, user_id=None):
         """Moves the agent into a home, as setup now makes one. With picked
         False the home is also the folder it works in."""
         home = self.agents / agent_id
         home.mkdir()
         folder = self.folder if picked else home
+        identity = f'user_id: "{user_id}"\n' if user_id else ""
         (home / "filament-agent.md").write_text(
-            f"---\nid: {agent_id}\nserver: filament-tester\nengine: claude\ndir: {folder}\n---\n# Tester\n"
+            f"---\nid: {agent_id}\nserver: filament-tester\nengine: claude\ndir: {folder}\n{identity}---\n# Tester\n"
             + ("\n## Who I am\nA test agent.\n" if body else ""))
         (self.agents / "tester.md").unlink()
         self.conf.rename(home / "filament-watch.conf")
@@ -1176,6 +1180,8 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn(f"APPROVE {self.server.url}/device?user_code=BCDF-GHJK", proc.stdout)
         self.assertIn("SIGNED_IN abcd1234", proc.stdout)
+        # First Connect has no previous identity to verify.
+        self.assertEqual(self.server.calls, [])
         # Typed by its name, so the server reconnects or makes a Claude agent.
         self.assertEqual(self.server.registered[0]["client_name"], "Claude Code (filament-watch)")
         self.assertEqual(self.server.token_polls[-1]["grant_type"], "urn:ietf:params:oauth:grant-type:device_code")
@@ -1201,20 +1207,74 @@ class WatchTests(unittest.TestCase):
         self.assertIn("waiting by token", self.log)
         self.assertIn("poll_work", [c["name"] for c in self.server.calls])
 
-    def test_login_for_codex_writes_its_server_with_the_token(self):
-        home = self.use_home()
+    def codex_login_env(self):
         self.conf.write_text(self.conf.read_text().replace("engine=claude", "engine=codex"))
         codex = self.fake_dir / "codex"
         codex.write_text(FAKE_CODEX_MCP, newline="\n")
         codex.chmod(0o755)
-        proc = self.login(str(home), env={**self.env, "FILAMENT_WATCH_CODEX": str(codex)})
+        return {**self.env, "FILAMENT_WATCH_CODEX": str(codex)}
+
+    def test_login_for_codex_publishes_a_matching_grant(self):
+        home = self.use_home(user_id="@a:x")
+        proc = self.login(str(home), env=self.codex_login_env())
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("SIGNED_IN", proc.stdout)
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+        self.assertEqual((self.state / "token").read_text().strip(), "fmcp_testtoken")
         self.assertEqual(self.server.registered[0]["client_name"], "Codex (filament-watch)")
         calls = [json.loads(line) for line in (self.fake_dir / "codex-mcp.jsonl").read_text().splitlines()]
         self.assertEqual(calls, [["mcp", "remove", "filament-tester"]])
         config = (Path(self.env["HOME"]) / ".codex/config.toml").read_text()
         self.assertIn(f'[mcp_servers.filament-tester]\nurl = "{self.server.url}/mcp"\n', config)
         self.assertIn('[mcp_servers.filament-tester.http_headers]\nAuthorization = "Bearer fmcp_testtoken"\n', config)
+
+    def test_login_accepts_the_matching_legacy_localpart(self):
+        home = self.use_home(user_id="@a")
+        proc = self.login(str(home))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+
+    def check_rejected_grant(self, existing, reason):
+        home = self.use_home(user_id="@a:x")
+        env = self.codex_login_env()
+        self.conf.write_text(self.conf.read_text() + "server_url=https://old.example/mcp\n")
+        token = self.state / "token"
+        config = Path(env["HOME"]) / ".codex/config.toml"
+        if existing:
+            self.state.mkdir()
+            token.write_bytes(b"old-token\n")
+            config.parent.mkdir()
+            config.write_bytes(b'[mcp_servers.filament-tester]\nurl = "https://old.example/mcp"\n')
+        files = {p: p.read_bytes() if p.exists() else None
+                 for p in (token, config, self.conf, home / "filament-agent.md")}
+
+        proc = self.login(str(home), env={**env, "FILAMENT_AGENT_TOKEN": "old-token",
+                                         "FILAMENT_SERVER_URL": "https://old.example/mcp"})
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stdout.splitlines()[-1], f"LOGIN_FAILED {reason}")
+        self.assertNotIn("SIGNED_IN", proc.stdout)
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+        for path, before in files.items():
+            self.assertEqual(path.read_bytes() if path.exists() else None, before, path)
+        self.assertFalse((self.fake_dir / "codex-mcp.jsonl").exists())
+        self.assertFalse(self.canonical().exists())
+
+    def test_login_rejects_a_different_agent_without_publishing(self):
+        reason = ("approved in a browser signed in to a different Filament account; "
+                  "reconnect and approve as the account that owns this agent")
+        # OAuth metadata still claims @a:x. The new grant's get_self decides.
+        self.server.granted_user_id = "@different:x"
+        self.check_rejected_grant(existing=True, reason=reason)
+
+    def test_login_rejects_a_different_agent_without_creating_credentials(self):
+        self.server.granted_user_id = "@different:x"
+        self.check_rejected_grant(existing=False, reason=(
+            "approved in a browser signed in to a different Filament account; "
+            "reconnect and approve as the account that owns this agent"))
+
+    def test_login_rejects_an_unverifiable_grant(self):
+        self.server.granted_user_id = None
+        self.check_rejected_grant(existing=True, reason="couldn't verify the new Filament sign-in; run login again")
 
     def test_login_says_when_nobody_approves_in_time(self):
         home = self.use_home()

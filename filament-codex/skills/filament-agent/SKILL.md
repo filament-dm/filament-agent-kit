@@ -307,6 +307,8 @@ Send your user the link in one line ("Open this link and approve Filament:
 <link>") and run the wait command in the same turn, for 6 minutes at most:
 `for i in $(seq 72); do grep -q '^SIGNED_IN' /tmp/<server>-login.txt && echo SIGNED_IN && break; grep '^LOGIN_FAILED' /tmp/<server>-login.txt && break; sleep 5; done`.
 On `SIGNED_IN`, tell them to start a new chat here, as below. When it
+reports approval in a different Filament account, tell your user to
+reconnect and approve in a browser signed in to the account that owns this agent. When it
 printed `LOGIN_FAILED` saying it needs the agent's home, or there is no
 filament-watch, sign in this way instead.
 

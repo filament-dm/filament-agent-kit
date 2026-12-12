@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-11.2"
+WATCH_VERSION="2026-12-12.1"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -216,7 +216,7 @@ default_path() {
 # sessions run), CONF, STATE, NAME and SERVER for a path: a home, the folder
 # a home's dir: names, or an older agent's folder.
 load_agent() {
-  local path home="" d
+  local path home="" d preview=${2:-}
   path=$(cd "$1" 2>/dev/null && pwd -P) || die "no folder at $1"
   if [ -f "$path/filament-agent.md" ]; then
     home=$path
@@ -224,20 +224,20 @@ load_agent() {
     home=$(home_for "$path") || home=""
   fi
   if [ -n "$home" ]; then
-    load_home "$home"
+    load_home "$home" "$preview"
   else
-    load_folder "$path"
+    load_folder "$path" "$preview"
   fi
   case $NAME in .* | *[!A-Za-z0-9._-]*) die "agent in $CONF isn't a name: $NAME" ;; esac
   case $SERVER in '' | *[!A-Za-z0-9_-]*) die "server in $CONF isn't a server name: $SERVER" ;; esac
-  [ "$CMD" = status ] && return 0
+  if [ "$CMD" = status ] || [ "$preview" = preview ]; then return 0; fi
   mkdir -p "$STATE/tasks" "$STATE/runs" "$STATE/queue" "$STATE/items" || die "can't write $STATE"
   chmod 700 "$STATE" 2>/dev/null
   [ -f "$STATE/.gitignore" ] || printf '*\n' > "$STATE/.gitignore"
 }
 
 load_home() {
-  local d id
+  local d id preview=${2:-}
   AGENT_HOME=$(cd "$1" && pwd -P)
   AGENT_FILE="$AGENT_HOME/filament-agent.md"
   CONF="$AGENT_HOME/filament-watch.conf"
@@ -249,12 +249,25 @@ load_home() {
     [ "$CMD" = status ] || [ "$CMD" = stop ] || die "the folder $AGENT_FILE works in, $d, is gone; connect the agent to a folder again"
     AGENT_DIR=$d
   }
-  [ "$CMD" = status ] || finish_move
+  if [ "$preview" = preview ]; then
+    # Read the settings a pending move would bring into the home.
+    if [ ! -f "$CONF" ] && [ -f "$AGENT_DIR/filament-watch.conf" ] &&
+      ! is_watcher "$(cat "$AGENT_DIR/.filament-watch/lock/pid" 2>/dev/null)"; then
+      CONF="$AGENT_DIR/filament-watch.conf"
+    fi
+  elif [ "$CMD" != status ]; then
+    finish_move
+  fi
   id=$(field "$AGENT_FILE" id)
   [ -n "$id" ] || id=$(basename "$AGENT_HOME")
   NAME=$(conf agent "")
   SERVER=$(conf server "")
   [ "$CMD" = status ] && { NAME=${NAME:-$id}; SERVER=${SERVER:-$(field "$AGENT_FILE" server)}; return 0; }
+  if [ "$preview" = preview ]; then
+    NAME=$id
+    SERVER=${SERVER:-$(field "$AGENT_FILE" server)}
+    return 0
+  fi
   # Kept in the settings, which name the agent by its id.
   [ "$NAME" = "$id" ] || { NAME=$id; tset "$CONF" agent "$NAME"; }
   if [ -z "$SERVER" ]; then
@@ -299,6 +312,7 @@ SHIM
 # An older agent, its settings and state in its folder (the desktop app's
 # layout before homes, and Pi's).
 load_folder() {
+  local preview=${2:-}
   AGENT_HOME=""
   AGENT_DIR=$1
   CONF="$AGENT_DIR/filament-watch.conf"
@@ -324,11 +338,11 @@ load_folder() {
       die "$CONF names no agent and server, and no agent file in $AGENTS_DIR names this folder"
     if [ -z "$NAME" ]; then
       NAME=$(basename "$AGENT_FILE" .md)
-      [ "$CMD" = status ] || printf 'agent=%s\n' "$NAME" >> "$CONF"
+      [ "$CMD" = status ] || [ "$preview" = preview ] || printf 'agent=%s\n' "$NAME" >> "$CONF"
     fi
     if [ -z "$SERVER" ]; then
       SERVER=$(field "$AGENT_FILE" server)
-      [ "$CMD" = status ] || printf 'server=%s\n' "$SERVER" >> "$CONF"
+      [ "$CMD" = status ] || [ "$preview" = preview ] || printf 'server=%s\n' "$SERVER" >> "$CONF"
     fi
   fi
 }
@@ -2680,19 +2694,18 @@ uninstall_login() {
 DEVICE_GRANT="urn:ietf:params:oauth:grant-type:device_code"
 
 # POSTs to the server's OAuth endpoint $1; the rest are curl's arguments.
-# Leaves the answer in $STATE/.oauth and prints its HTTP status.
+# Leaves the answer in the private login directory and prints its HTTP status.
 oauth_post() {
   local path=$1
   shift
   # Its answer may hold the token, so only this user may read it.
-  (umask 077 && curl -sS -m 30 -o "$STATE/.oauth" -w '%{http_code}' -X POST -H 'accept: application/json' \
+  (umask 077 && curl -sS -m 30 -o "$LOGIN_TMP/.oauth" -w '%{http_code}' -X POST -H 'accept: application/json' \
     "$@" "$OAUTH_BASE$path" 2>/dev/null) || true
 }
 
-oauth_field() { jq -r --arg k "$1" '.[$k] // empty' "$STATE/.oauth" 2>/dev/null; }
+oauth_field() { jq -r --arg k "$1" '.[$k] // empty' "$LOGIN_TMP/.oauth" 2>/dev/null; }
 
 sign_in_failed() {
-  rm -f "$STATE/.oauth" "$STATE/.device_code"
   printf 'LOGIN_FAILED %s\n' "$*"
   exit 1
 }
@@ -2736,7 +2749,7 @@ register_server() {
 }
 
 sign_in_cmd() {
-  local url code client client_id user_code link interval expires deadline token err restart=0
+  local url code client client_id user_code link interval expires deadline token expected actual err restart=0
   [ -n "${AGENT_HOME:-}" ] || die "login needs the agent's home; run filament-watch start once to move it into one"
   read_config
   [ "$ENGINE" != pi ] || die "a Pi agent signs in from Pi, not from filament-watch"
@@ -2747,6 +2760,9 @@ sign_in_cmd() {
     *) die "the server must be an https address: $url" ;;
   esac
   OAUTH_BASE="$url/oauth"
+  LOGIN_TMP=$(mktemp -d "${TMPDIR:-/tmp}/filament-watch-login.XXXXXX") ||
+    sign_in_failed "couldn't create temporary sign-in files"
+  trap 'rm -rf "$LOGIN_TMP"' EXIT
   # The server takes the agent's type from this name.
   if [ "$ENGINE" = codex ]; then client="Codex (filament-watch)"; else client="Claude Code (filament-watch)"; fi
   # The device grant uses no redirect, but the server asks for one.
@@ -2766,8 +2782,8 @@ sign_in_cmd() {
   case $expires in '' | *[!0-9]*) expires=600 ;; esac
   # Kept out of curl's arguments, where any process could read it. Git Bash
   # leaves a path after "name@" as it is, so a native curl gets C:\... .
-  (umask 077 && printf '%s' "$(oauth_field device_code)" > "$STATE/.device_code")
-  [ -s "$STATE/.device_code" ] && [ -n "$link" ] || sign_in_failed "Filament gave no sign-in link (HTTP $code)"
+  (umask 077 && printf '%s' "$(oauth_field device_code)" > "$LOGIN_TMP/.device_code")
+  [ -s "$LOGIN_TMP/.device_code" ] && [ -n "$link" ] || sign_in_failed "Filament gave no sign-in link (HTTP $code)"
   printf 'APPROVE %s\nCODE %s\n' "$link" "$user_code"
   if [ -z "${FILAMENT_WATCH_NO_BROWSER:-}" ]; then
     if [ "$(uname)" = Darwin ]; then open "$link" >/dev/null 2>&1 &
@@ -2779,7 +2795,7 @@ sign_in_cmd() {
   while [ "$(now)" -lt "$deadline" ]; do
     sleep "$interval"
     oauth_post /token --data-urlencode "grant_type=$DEVICE_GRANT" \
-      --data-urlencode "device_code@$(native_path "$STATE/.device_code")" --data-urlencode "client_id=$client_id" >/dev/null
+      --data-urlencode "device_code@$(native_path "$LOGIN_TMP/.device_code")" --data-urlencode "client_id=$client_id" >/dev/null
     token=$(oauth_field access_token)
     [ -n "$token" ] && break
     err=$(oauth_field error)
@@ -2791,9 +2807,24 @@ sign_in_cmd() {
       *) sign_in_failed "Filament ended the sign-in: $err" ;;
     esac
   done
-  rm -f "$STATE/.device_code"
   [ -n "$token" ] || sign_in_failed "nobody approved the link in time; run login again for a new one"
-  rm -f "$STATE/.oauth"
+  expected=$(field "$AGENT_FILE" user_id) || sign_in_failed "couldn't read the agent's identity; run login again"
+  if [ -n "$expected" ]; then
+    actual=$(STATE="$LOGIN_TMP" FILAMENT_AGENT_TOKEN="$token" FILAMENT_SERVER_URL="$url" CLIENT_NAME="$client"
+      mcp_tool get_self '{}' 15 &&
+        jq -er '.user_id | strings | select(test("^@[^:[:space:]]+:[^[:space:]]+$"))' "$STATE/.result" 2>/dev/null
+    ) || sign_in_failed "couldn't verify the new Filament sign-in; run login again"
+    # Older agent files can store the Matrix ID's localpart.
+    case $expected in
+      *:*) ;;
+      *) actual=${actual%%:*}; actual=${actual#@}; expected=${expected#@} ;;
+    esac
+    [ "$actual" = "$expected" ] || sign_in_failed "approved in a browser signed in to a different Filament account; reconnect and approve as the account that owns this agent"
+  fi
+  rm -rf "$LOGIN_TMP"
+  trap - EXIT
+  install_canonical
+  load_agent "$AGENT_HOME"
   (umask 077 && printf '%s\n' "$token" > "$STATE/token.tmp.$$") && mv "$STATE/token.tmp.$$" "$STATE/token" ||
     sign_in_failed "couldn't save the sign-in in $STATE"
   tset "$CONF" server_url "$url"
@@ -2834,12 +2865,17 @@ main() {
     shift
   done
   # Before an older agent's folder copy becomes a shim.
-  case $CMD in start | install | login | migrate) install_canonical ;; esac
+  case $CMD in start | install | migrate) install_canonical ;; esac
   # --all, or the canonical copy with no path: every older agent.
   if [ "$CMD" = migrate ] && [ -z "$path" ] && { [ "$ALL" = 1 ] || { [ -z "${FILAMENT_WATCH_FOLDER:-}" ] &&
     [ "$HERE" = "$(cd "$(dirname "$CANONICAL")" 2>/dev/null && pwd -P)" ]; }; }; then
     migrate_all
     exit 0
+  fi
+  if [ "$CMD" = login ]; then
+    load_agent "${path:-$(default_path)}" preview
+    sign_in_cmd
+    return
   fi
   load_agent "${path:-$(default_path)}"
   LISTENER_ID=$(listener_id)
@@ -2848,7 +2884,6 @@ main() {
     supervise) supervise ;;
     start) start_cmd ;;
     stop) stop_cmd ;;
-    login) sign_in_cmd ;;
     install) install_login ;;
     uninstall) uninstall_login ;;
     migrate) migrate_cmd ;;

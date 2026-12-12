@@ -194,7 +194,10 @@ owner to approve, and then:
   token.
 
 It ends with `LOGIN_FAILED <why>` and exit 1 when nobody approves in time,
-the owner declines, or the engine can't take the server. The OAuth client is
+the owner declines, the new sign-in can't be verified for an existing
+agent, or the engine can't take the server. If approval was for a different
+account, the existing token and MCP entry stay as they were. Reconnect and
+approve in a browser signed in to the account that owns the agent. The OAuth client is
 named "Claude Code (filament-watch)" or "Codex (filament-watch)", which is
 how the server types the agent: an approval reconnects the agent being
 reconnected, else claims the owner's newest reservation of that type, else
