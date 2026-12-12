@@ -11,7 +11,7 @@ only when they ask.
 
 filament-watch runs the agent in the background. It is the agent's only listener: it waits for work and starts a session for each conversation, and those sessions follow this skill. A session your user opens by hand is not the listener. It starts filament-watch and then only helps your user, as **Who listens** says. Only where filament-watch can't run does a session wait for work itself, as **The loop** says. How the agent responds is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-12-11.1`: the `version` in the header of the `CLAUDE-CODE.md` it ships with. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-12-12.6`, as recorded in the `CLAUDE-CODE.md` header. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -23,7 +23,8 @@ Otherwise, `<agent command>` is `/filament-agent`.
 1. **Agent file.** Each agent has a home, `~/.filament/agents/<id>/`, and
    its agent file is `filament-agent.md` there. An older agent's file is
    `~/.filament/agents/<name>.md`, with no home. The argument names the
-   agent: its id, or an older agent's name. Print
+   agent: its id, or an older agent's name. When the message also has Reconnect
+   instructions, use only the name on the command line to find the agent file. Print
    `~/.filament/agents/<argument>/filament-agent.md` in the shell with `cat`,
    or `~/.filament/agents/<argument>.md` when there is no such file. Never use
    the Read, Write or Edit tools on anything under `~/.filament` outside the
@@ -226,9 +227,14 @@ first and do the rest of the setup after it.
    persona the user can edit:
    ```bash
    f=~/.filament/agents/<name>/filament-agent.md
-   grep -q '^backchannel:' "$f" || perl -0pi -e 's/\A---\n/---\nbackchannel: <cc_room_id>\n/' "$f"
-   grep -q '^owner_id:' "$f" || perl -0pi -e 's/\A---\n/---\nowner_id: <owner_id>\n/' "$f"
-   grep -q '^user_id:' "$f" || perl -0pi -e 's/\A---\n/---\nuser_id: <user_id>\n/' "$f"
+   add_field() {
+     grep -q "^$1:" "$f" || KEY="$1" VALUE="$2" perl -0pi -e '
+       s/\A---\n/---\n$ENV{KEY}: $ENV{VALUE}\n/
+     ' "$f"
+   }
+   add_field backchannel '<cc_room_id>'
+   add_field owner_id '<owner_id>'
+   add_field user_id '<user_id>'
    cat >> "$f" <<'EOF'
 
    ## Who I am
@@ -372,18 +378,27 @@ browser sign-in inside Claude Code is needed. Add `--server <URL>` when the
 agent's server isn't `https://api.filament.dm/mcp/agents` (`claude mcp get
 <server>` shows it):
 
+When the owner's Reconnect message includes a token, use the latest
+filament-watch from `https://filament.dm/agents/filament-watch`. Set
+`FILAMENT_RECONNECT_TOKEN` to that value for the login command below.
+Keep the value out of replies and logs. If this login fails, tell your
+owner what it said and ask for a fresh Reconnect message.
+
 ```bash
 (~/.filament/bin/filament-watch login "$PWD" < /dev/null > /tmp/<server>-login.txt 2>&1 &); sleep 4; sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' /tmp/<server>-login.txt
 ```
 
 Send your user the link in one line ("Open this and approve Filament:
-<link>"), then wait with a 6-minute timeout:
+<link>") and call your Bash tool in the same turn to wait with a 6-minute
+timeout:
 
 ```bash
 for i in $(seq 72); do grep -q '^SIGNED_IN' /tmp/<server>-login.txt && echo SIGNED_IN && break; grep '^LOGIN_FAILED' /tmp/<server>-login.txt && break; sleep 5; done
 ```
 
-On `SIGNED_IN`, go to step 5 below. When it printed `LOGIN_FAILED` saying
+On `SIGNED_IN`, go to step 5 below. When it reports approval in a different
+Filament account, tell your user to reconnect and approve in a browser signed
+in to the account that owns this agent. When it printed `LOGIN_FAILED` saying
 it needs the agent's home, or there is no filament-watch, sign in this way:
 
 1. Tell your user in one line: "A browser window may open: approve Filament
@@ -396,8 +411,8 @@ it needs the agent's home, or there is no filament-watch, sign in this way:
    ```
 
    On Linux, use `script -qec '"${CLAUDE_CODE_EXECPATH:-claude}" mcp login <server>' /dev/null`.
-3. Send your user the link in one line: "If no browser opened, open this and
-   approve Filament: <link>"
+3. Send your user the link in one line ("If no browser opened, open this and
+   approve Filament: <link>") and call your Bash tool for step 4 in the same turn.
 4. Wait for the sign-in with a 6-minute timeout. It can take 5 minutes, and
    the Bash tool stops a command after 2 minutes unless told otherwise. It
    prints `SIGNED_IN` once the agent is signed in:

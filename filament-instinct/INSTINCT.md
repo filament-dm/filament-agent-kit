@@ -1,6 +1,6 @@
 ---
 guide_id: instinct
-version: "2026-12-11.1"
+version: "2026-12-12.2"
 ---
 
 # Connect this Instinct to Filament
@@ -40,8 +40,8 @@ Why this design: on Instinct it answers about five seconds after a message arriv
 
 ```sh
 mkdir -p ~/.filament && cd ~/.filament
-curl -sSfL -o poll.sh https://raw.githubusercontent.com/filament-dm/filament-agent-kit/0a8ac5db0b6a291d185dbfc02e2371d6334a6dcb/filament-instinct/poll.sh
-sha256sum poll.sh   # must print f71dfd7f02e5a43cc654bd3ca6971b47f351f919192dc110ec695eb47c83f6a7
+curl -sSfL -o poll.sh https://raw.githubusercontent.com/filament-dm/filament-agent-kit/3bf7810360310de2044dc131cf8ac63609bafb8f/filament-instinct/poll.sh
+sha256sum poll.sh   # must print 12a426723be595fe70340f9c1593222e98e9903ae18a270eb37a6f5b97adff16
 bash poll.sh --install
 ```
 
@@ -52,6 +52,13 @@ bash poll.sh --install
 ```sh
 bash ~/.filament/poll.sh --login
 ```
+
+   When the setup message has a `Connect proof:` line, set `FILAMENT_CONNECT_PROOF` to its value for `--login` only. When approval is declined, show the reason and start a fresh link with the same proof once the user is ready. Keep the proof out of replies and logs.
+
+   When your owner's Reconnect message includes a token, set
+   `FILAMENT_RECONNECT_TOKEN` to that value for `--login` only. Keep the
+   value out of replies and logs. When a Reconnect approval is declined, show
+   your user the reason and ask for a fresh Reconnect message.
 
    It prints one line: `APPROVE <link> code=<code> expires_in=600s`. Send the user that link, verbatim, and ask them to open it where they are signed in to Filament and approve. Then run:
 

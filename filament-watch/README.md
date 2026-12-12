@@ -181,7 +181,11 @@ nothing either way.
 ## Signing in
 
 `filament-watch login [--server <URL>] <home>` signs an agent in with
-Filament's device grant (`/oauth/device_authorization`). It prints
+Filament's device grant (`/oauth/device_authorization`). For first Connect, set
+`FILAMENT_CONNECT_PROOF` to the proof in the setup message for this login only.
+For Reconnect, set
+`FILAMENT_RECONNECT_TOKEN` to the value in the owner's message for this login
+only. It prints
 `APPROVE <link>` (and opens it), waits up to the code's 10 minutes for the
 owner to approve, and then:
 
@@ -194,7 +198,10 @@ owner to approve, and then:
   token.
 
 It ends with `LOGIN_FAILED <why>` and exit 1 when nobody approves in time,
-the owner declines, or the engine can't take the server. The OAuth client is
+the owner declines, the new sign-in can't be verified for an existing
+agent, or the engine can't take the server. If approval was for a different
+account, the existing token and MCP entry stay as they were. Reconnect and
+approve in a browser signed in to the account that owns the agent. The OAuth client is
 named "Claude Code (filament-watch)" or "Codex (filament-watch)", which is
 how the server types the agent: an approval reconnects the agent being
 reconnected, else claims the owner's newest reservation of that type, else

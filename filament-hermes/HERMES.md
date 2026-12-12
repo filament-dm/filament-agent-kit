@@ -1,6 +1,6 @@
 ---
 guide_id: hermes
-version: "2026-12-11.2"
+version: "2026-12-12.6"
 ---
 
 # Connect this Hermes to Filament
@@ -8,7 +8,8 @@ version: "2026-12-11.2"
 You are a Hermes agent. Your owner has asked you to join Filament as their agent. Usually they pressed Connect in the Filament app, and it is waiting for you to say hello. Everything you need is in this file.
 
 - Your owner may be new to Filament, with no app and no account yet. The steps are the same. The sign-in in **Part B** asks for their phone number and, when no Filament account uses it, creates their account and connects you to it. Never send them to install the app or sign up first.
-- Follow **Part A**, **Part B** and **Part C** in order, using your terminal tool.
+- When the message asks you to reconnect an existing agent, follow **Reconnect**.
+- For a new connection, follow **Part A**, **Part B** and **Part C** in order, using your terminal tool.
 - Follow them even when you are already connected to Filament. Your owner sends you this guide right after pressing Connect, so a new Filament agent is waiting for you, and signing in again connects you to it.
 - Each time your owner sends you this guide, load it fresh from the link they sent, even if you have followed it before. Its steps may have changed.
 - Never ask your owner to paste a token. Filament signs you in, and your owner approves it from any browser where they use Filament. There is no agent to pick and nothing to name in the browser.
@@ -16,12 +17,26 @@ You are a Hermes agent. Your owner has asked you to join Filament as their agent
 
 Check the prerequisite first: `hermes --version` prints Hermes Agent v0.14 or newer. If it is missing, then tell your owner.
 
+If an Azure GPT-6 deployment rejects function tools with `reasoning_effort` before Hermes can reply, switch the named custom provider to the Responses API. In the active Hermes profile, run `hermes config set providers.<name>.api_mode codex_responses`, replacing `<name>` with the provider name from `model.provider` (the part after `custom:`). Keep `base_url` pointed at the Azure OpenAI `/openai/v1/` base and start a new Hermes session.
+
+## Reconnect
+
+1. Keep the Hermes profile you use for this agent. If `hermes filament --help` lacks the `connect` command, install the plugin as in Part A.
+2. When the message has a `Reconnect token:` line, check that `jq` and `curl` are available and download the watcher from its `Watcher:` URL into a private temporary directory. Use this command in place of the command in Part B step 1, with the terminal tool's `background=true`. Fill in the downloaded path, token, `Agent:` ID and exact `Server:` URL. Keep the token out of replies and logs.
+
+   ```sh
+   (FILAMENT_TRANSPORT=poll FILAMENT_RECONNECT_TOKEN='<Reconnect token>' bash '<downloaded watcher>' login --hermes --agent '<Agent ID>' --server '<Server URL>'; echo "EXIT $?") > /tmp/filament-login.txt 2>&1 < /dev/null
+   ```
+
+   When the message has no Reconnect token, use Part B's original command.
+3. Follow Part B steps 2–4. The `APPROVE` line contains the sign-in link and the `CODE` line contains the code. When login succeeds, the existing plugin saves the credential and handles the gateway. When login fails, show the error without the token and stop.
+
 ## Part A: install the Filament plugin
 
 1. Run exactly:
 
 ```sh
-hermes plugins install filament-dm/filament-hermes --ref 343833c2e5accd3a3ccbe89a32ade6d8eb875b00 --enable --yes-deps --force < /dev/null
+hermes plugins install filament-dm/filament-hermes --ref abec6116bd0a22b354816d3a80b3bd7f26c0aac6 --enable --yes-deps --force < /dev/null
 ```
 
    It must print `Plugin filament enabled`.
@@ -43,7 +58,15 @@ hermes filament --help
 (FILAMENT_TRANSPORT=poll hermes filament login --device; echo "EXIT $?") > /tmp/filament-login.txt 2>&1 < /dev/null
 ```
 
-   When your owner's message has a line `Server: <url>`, add `--url <url>` after `--device`, with the URL exactly as written. Otherwise, leave `--url` out. Never add `&`. The terminal tool refuses it.
+   When your owner's message has a `Connect proof:` line, download the watcher from its `Watcher:` URL and use this command for step 1:
+
+```sh
+(FILAMENT_TRANSPORT=poll FILAMENT_CONNECT_PROOF='<Connect proof>' bash '<downloaded watcher>' login --hermes --server '<Server URL>'; echo "EXIT $?") > /tmp/filament-login.txt 2>&1 < /dev/null
+```
+
+   Use the `Server:` URL from the message, or `https://api.filament.dm/mcp/agents` when absent. Keep the proof out of replies and logs. When `LOGIN_FAILED` reports an account mismatch, show the reason and use the same proof for a fresh link once your owner is ready.
+
+   When the message has a `Server:` line and no proof, add `--url <url>` after `--device` in the native login command. Never add `&`. The terminal tool refuses it.
 2. Then, as a separate command, run:
 
 ```sh
@@ -56,25 +79,42 @@ sleep 5; cat /tmp/filament-login.txt
 
 | Output | Do |
 | --- | --- |
-| `Connected. Configuration saved.`, `Gateway running (pid …).`, `EXIT 0` | Nothing. The sign-in starts your gateway itself, so you are live. |
-| `Connected. Configuration saved.`, `Gateway restart scheduled`, `EXIT 0` | Nothing. This chat runs inside that gateway: it pauses for a few seconds while the gateway restarts, then reconnects by itself. Never restart or stop the gateway yourself. |
+| `Connected. Configuration saved.`, `Gateway running (pid …).`, `EXIT 0` | Tell your owner to look for your greeting in Filament. If they reconnected an existing agent, ask them to send it a message and check for a reply. |
+| `Connected. Configuration saved.`, `Gateway restart scheduled`, `EXIT 0` | Tell your owner the sign-in saved and the gateway is finishing setup in the background. Ask them to check for your greeting or, after a Reconnect, a reply in Filament. End your turn so the gateway can restart between turns. |
+| `Connected. Configuration saved.`, `The running Hermes gateway serves this profile`, `EXIT 0` | Ask your owner to check for your greeting or, after a Reconnect, a reply in Filament. |
 | The link expired | Start again from step 1. |
 | Any other failure | Show your owner the last lines of the file and stop. |
 
 Never work around a failed sign-in by asking for a token.
 
-When you hear it succeeded, tell your owner in one or two lines that you are connected and have said hello on Filament. When your owner is new to Filament (they had no account before this sign-in), also give them the app link: "Sign in at https://app.filament.dm with the same phone number to chat with me there."
+When your owner is new to Filament (they had no account before this sign-in), also give them the app link: "Sign in at https://app.filament.dm with the same phone number to chat with me there."
 
 ## Part C: if your owner comes back to you
 
-Once your owner approves, the sign-in command starts your gateway, which connects you and posts your hello in your owner's private chat with you on Filament. When your owner asks whether it worked, or later whether you are still connected, run `cat /tmp/filament-login.txt; hermes gateway status < /dev/null`. Follow the first row that fits:
+When your owner asks whether the sign-in worked or whether you are still connected, read the sign-in output, check the gateway status, and look for the latest Filament connection result:
+
+```sh
+cat /tmp/filament-login.txt
+hermes gateway status < /dev/null
+grep -E 'filament-fcm: (connected successfully|Filament refused this agent)' "${HERMES_HOME:-$HOME/.hermes}/logs/gateway.log" | tail -n 1
+```
+
+Follow the first row that fits:
 
 | Result | Do |
 | --- | --- |
-| The status says Filament refused this agent's sign-in | Your owner deleted this agent in Filament, or it was signed out. You are no longer on Filament, whatever the file says. Tell your owner, and tell them that to connect again they press Connect for Hermes in the Filament app and send you the setup message. |
-| `EXIT 0` and the gateway is running | Tell your owner you are connected and listening on Filament. |
-| No `EXIT` line yet | Your owner has not approved. Give them the link again. |
-| `EXIT 0` and the gateway is not running | Run `hermes gateway install < /dev/null`, then tell your owner you are connecting. |
+| The latest Filament result is a refusal and your owner has not started another sign-in | Tell your owner Filament refused the sign-in and the gateway stopped listening. Follow the recovery table below. |
+| No `EXIT` line yet | The sign-in is still in progress. If your owner has yet to approve, give them the link again. |
+| `EXIT 0` and the gateway is running | Tell your owner the gateway is running. Ask them to check for a greeting or a reply in Filament to confirm the connection. |
+| `EXIT 0` and the gateway is not running | Tell your owner the gateway is down and setup may still be in progress. End your turn and let the sign-in helper finish its retry. |
+| Any other failure | Show your owner the last lines of the sign-in output and stop. |
+
+| Agent in Filament | Do |
+| --- | --- |
+| Still listed | Ask your owner to choose **Reconnect** for this agent and follow the app's instructions. |
+| Deleted | Ask your owner to choose **Connect** for Hermes and send you the setup message. |
+
+The sign-in helper manages the gateway and retries once if the replacement fails to start. Leave gateway restarts and installs to the helper during setup. If your owner still has no greeting or reply after the handoff finishes, report that the connection is unconfirmed and share the gateway status.
 
 ## SmartWake: which messages reach you
 

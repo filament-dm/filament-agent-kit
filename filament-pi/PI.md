@@ -1,23 +1,35 @@
 ---
 guide_id: pi
-version: "2026-12-11.1"
+version: "2026-12-12.4"
 ---
 
 # Connect a Pi agent to Filament
 
-You are Pi, a coding agent. Your user may have pressed Connect in the Filament app, which reserved a new Filament agent, or may not use Filament yet. The steps are the same: the sign-in asks for their phone number, creates their Filament account when that number has none, and makes the agent. Never send them to install the app or sign up first. This is Filament's setup guide for Pi. It gives the agent a home of its own, `~/.filament/agents/<id>/`, with a Pi agent directory of its own in it, signs that directory in to Filament, installs Filament's Pi package there, and starts filament-watch: a small background script that keeps one Pi running as the agent and starts it again when it stops. Your user approves the sign-in themselves in their browser. Everything you need is in this file.
-
-The agent is not this Pi. Your user's everyday Pi stays theirs, and filament-watch's Pi is the agent's only listener.
+Your user asked you to connect a Pi agent to Filament. Set up a separate Pi directory for the agent under `~/.filament/agents/<id>/`. Your user approves the connection in their browser. If they are new to Filament, the same sign-in creates their account. Install the Filament Pi package in the agent's directory and start filament-watch so the agent can answer in the background.
 
 - When you are asked to update, follow **Updating** instead of the parts.
+- When the message asks you to reconnect an existing agent, follow **Reconnect**.
 - Otherwise, follow Parts A to G in order, using your `bash` tool.
-- Each time your user sends you this guide, load it fresh from the link they sent, even if you have followed it before. Its steps may have changed.
 - Never ask your user for a token. Filament uses OAuth.
 - Never change a file under `~/.pi/agent/` except as **Moving an older setup** says. Use the `pi` commands given here.
-- Keep your messages to your user short.
 - When your user's message has a line `Server: <url>`, connect to that Filament server. **Part C** shows how.
 
+## Reconnect
+
+1. Match the message's `Agent:` ID to `user_id` in `~/.filament/agents/*/filament-agent.md` or `agent_user_id` in that home's `.pi-agent/filament/hello.json`. Keep the matching home and its session. When several homes match, ask which to use. When none matches and the message has a Reconnect token, run Parts A, B, C and E, then write the files in Part F and add `user_id: <Agent ID>` to the agent file's frontmatter. Leave the watcher stopped until sign-in succeeds.
+2. Use the exact `Server:` URL. When the message has a `Reconnect token:` line, check that `jq` and `curl` are available and download the watcher from its `Watcher:` URL into a private temporary directory, then start this in the background. Replace the placeholders with the downloaded path, the token, the server URL and the agent's home. Keep the token out of replies and logs.
+
+   ```sh
+   FILAMENT_RECONNECT_TOKEN='<Reconnect token>' bash '<downloaded watcher>' login --server '<Server URL>' '<home>' > /tmp/filament-<id>-login.txt 2>&1 &
+   ```
+
+   When the message has no token and an existing home matches, use Part D with that home, clearing the old OAuth sign-in with `pi mcp logout filament` before step 1. When the message has no token and no home matches, ask the owner to copy a fresh Reconnect message from Filament.
+3. Share the URL from the `APPROVE` line, then wait in the same turn for `SIGNED_IN`. When login fails, show the error without the token and stop.
+4. After sign-in succeeds, remove `<home>/.pi-agent/filament/paused.json` if present. Run `~/.filament/bin/filament-watch start "<home>"` and check that the same agent is reachable. If it stays silent, show the watcher status.
+
 ## Part A: check this computer
+
+If OpenRouter returns HTTP `402` asking for more credits or fewer `max_tokens` before Pi can reply, set the model's `maxTokens` to a value you can afford, such as `16000`, under `providers.openrouter.modelOverrides.<model-id>` in Pi's `models.json`. Start a new Pi session after saving the change.
 
 ```sh
 pi --version && node --version && command -v curl >/dev/null && echo TOOLS_OK; pi list 2>/dev/null | grep -q filament-pi && [ -f ~/.pi/agent/filament/hello.json ] && echo OLD_SETUP
@@ -40,7 +52,7 @@ OWNER="$owner" AGENT="$home/.pi-agent" node -e 'const fs = require("fs"); let s 
 echo "$home"
 ```
 
-`<home>` is the folder it printed, and `<id>` is its last part. The links share your user's model sign-in and model list with the agent, never copies of them. In every `pi` command below, `PI_CODING_AGENT_DIR="<home>/.pi-agent"` points Pi at the agent's directory, not your user's.
+`<home>` is the folder it printed, and `<id>` is its last part. The symlinks let the agent's local Pi process use your user's model sign-in and model list. In every `pi` command below, `PI_CODING_AGENT_DIR="<home>/.pi-agent"` points Pi at the agent's directory.
 
 ## Part C: register Filament
 
@@ -57,6 +69,33 @@ Always name the server `filament`. The package and filament-watch find the serve
 
 ## Part D: sign in (your user approves in the browser)
 
+When your user's setup message has a `Connect proof:` line, use these steps for Part D.
+
+1. Write the agent file and watcher settings from Part F now. Leave the watcher stopped.
+2. Download the watcher from the message's `Watcher:` URL. Start its login in the background with the URL from Part C and the proof from the message.
+
+   ```sh
+   FILAMENT_CONNECT_PROOF='<Connect proof>' bash '<downloaded watcher>' login --server '<Server URL>' '<home>' > /tmp/filament-<id>-login.txt 2>&1 &
+   sleep 3; sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' /tmp/filament-<id>-login.txt
+   ```
+
+3. Send your user the approval link. In the same turn, run the wait command.
+
+   ```sh
+   for i in $(seq 1 41); do grep -qE '^(SIGNED_IN|LOGIN_FAILED)' /tmp/filament-<id>-login.txt && break; sleep 15; done
+   sed -n '/^SIGNED_IN/p; /^LOGIN_FAILED/p' /tmp/filament-<id>-login.txt
+   ```
+
+   | Output | Do |
+   | --- | --- |
+   | `SIGNED_IN` | Continue to Part E. |
+   | `LOGIN_FAILED` with an account mismatch | Show your user the reason. Start a fresh sign-in with the same proof once your user is ready. |
+   | Any other failure | Show your user the reason and stop. |
+
+Keep the proof out of replies and logs.
+
+When your user's message has no Connect proof, use Pi's built-in sign-in below.
+
 1. Start the sign-in in the background, so its link is visible at once. Your `bash` tool only returns output when a command ends.
 
 ```sh
@@ -66,18 +105,18 @@ sleep 3; cat /tmp/filament-<id>-login.txt
 
    | Output | Do |
    | --- | --- |
+   | `Signed in to MCP server "filament"` | Go straight to step 3 to verify the connection. |
    | `Sign in to MCP server "filament" in your browser:` and then the sign-in link | Pi opens that link in your user's browser by itself. Go to step 2. |
    | `Already signed in` | This home's agent directory is not a new one. Start again at Part B. |
 
-2. Tell your user, in this shape, with the link whole on its own line in backticks. Copy the link character for character from the output. It is long. Never shorten it.
+2. Show your user the full link from step 1 on its own line in backticks. In the same turn, run the `bash` command in step 3 to wait while they sign in.
 
-   > Filament's sign-in page should have opened in your browser. Sign in with your phone number, then press **Connect agent**. I'll finish the setup on my own after that.
+   > Filament's sign-in page should have opened in your browser. Sign in with your phone number, then press **Connect agent**. I'm waiting for your approval.
    >
    > If no page opened, open this link:
    >
    > `<the link>`
 
-   Then go straight on to step 3 in the same turn.
 3. Wait for the approval and check the connection. This command checks every 15 seconds for up to 10 minutes:
 
 ```sh
@@ -208,11 +247,17 @@ perl -MPOSIX -e 'setsid(); exec @ARGV' sh -c 'sleep 5; bash /tmp/filament-watch-
 
 ## If something goes wrong
 
-- **The agent's log or its `/filament` status says `credential rejected` or `refused`:** the sign-in is gone. If the agent was deleted in Filament, your user presses Connect there and sends you its setup message again. Otherwise, sign it in as in Part D, delete `<home>/.pi-agent/filament/paused.json`, then run `~/.filament/bin/filament-watch start "<home>"`.
 - **Your user wants the agent back after the computer restarts:** on a Mac, run `~/.filament/bin/filament-watch install "<home>"`, which starts it now and each time they log in. Elsewhere, run `~/.filament/bin/filament-watch start "<home>"` after a restart.
 - **To see how it runs:** `~/.filament/bin/filament-watch status "<home>"`.
 - **To stop the agent:** `~/.filament/bin/filament-watch stop "<home>"`.
 - **A Pi your user starts on the agent's directory by hand:** it never listens while filament-watch runs the agent, and `/filament` there says `run by filament-watch`.
+
+When the log or `/filament` status says `credential rejected` or `refused`, follow this table.
+
+| Agent in Filament | Do |
+| --- | --- |
+| Still listed | Ask your user to choose **Reconnect** for this agent and follow the app's instructions. Once signed in, run `~/.filament/bin/filament-watch start "<home>"`. |
+| Deleted | Ask your user to choose **Connect** for Pi and send you the setup message. |
 
 ## SmartWake: which messages reach you
 

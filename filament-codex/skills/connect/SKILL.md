@@ -20,6 +20,7 @@ Rules for the whole setup:
 
 ## Before you start
 
+- On the first chat after the plugin is installed or its hook changes, Codex may show **Hooks need review**. Tell your user to choose **Review hooks**, open **SessionStart**, and press `t` to trust **Plugin - filament@filament**.
 - **Codex, not ChatGPT:** if `codex mcp list` fails or can't see `~/.codex`, this chat is probably in ChatGPT. Tell your user in one line to switch the menu at the top left to **Codex**, start a new chat with **Full access**, and paste the same message there. Stop.
 - **Server:** the skill's argument if it is a URL, else the address on a `Server:` line in your user's message, else `https://api.filament.dm/mcp/agents`. Call it `<server URL>`.
 
@@ -80,6 +81,8 @@ filament-watch, a small script, signs the agent in and adds its server to `~/.co
 
 Writing `~/.codex/config.toml` and `~/.filament`, and reaching Filament, are outside Codex's sandbox. If a command is refused, tell your user in one line to switch this chat's access to **Full access** (or approve the request), then run it again.
 
+When the setup message has a `Connect proof:` line, fetch the watcher from its `Watcher:` URL in step 2 and set `FILAMENT_CONNECT_PROOF` to the supplied proof for the sign-in command only. Use the same proof for a fresh sign-in link after an account mismatch. Keep it out of replies and logs.
+
 1. Tell your user in one line: "A browser window may open: approve Filament there." Start sign-in in the same turn.
 2. Fetch filament-watch and start the sign-in. Codex stops whatever a command started when the command ends, so the sign-in runs in a session of its own (`perl`'s `setsid`, which works on macOS and Linux alike). It prints the link to approve:
 
@@ -90,14 +93,14 @@ Writing `~/.codex/config.toml` and `~/.filament`, and reaching Filament, are out
    ```
 
    If it printed `MISSING_TOOLS`, then tell your user that filament-watch needs `jq` and `curl` (macOS 15 and later have both; on Linux, install them with the system's package manager), and stop.
-3. Send your user the link in one line: "If no browser opened, open this link and approve Filament: <link>"
+3. Send your user the link in one line ("If no browser opened, open this link and approve Filament: <link>") and run the wait command in step 4 in the same turn.
 4. Wait for the approval, with a timeout of 6 minutes. It prints `SIGNED_IN` once the agent is signed in:
 
    ```bash
    for i in $(seq 72); do grep -q '^SIGNED_IN' /tmp/filament-<id>-login.txt && echo SIGNED_IN && break; grep '^LOGIN_FAILED' /tmp/filament-<id>-login.txt && break; sleep 5; done
    ```
 
-Never start a second sign-in while you wait for one: each approval claims an agent. If the wait printed `LOGIN_FAILED` or nothing, tell your user in one line that the sign-in didn't finish and that they can ask you here to sign **filament-<id>** in again; then run step 2 again. Start the agent only once it is signed in.
+Never start a second sign-in while you wait for one: each approval claims an agent. If the wait printed `LOGIN_FAILED` or nothing, tell your user in one line why the sign-in didn't finish, using the reason and any retry guidance it printed. Ask them to tell you here when they're ready to sign **filament-<id>** in again. When they say so, run step 2 again. Start the agent only once it is signed in.
 
 ## 5. Start the agent
 

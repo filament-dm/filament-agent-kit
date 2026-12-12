@@ -20,7 +20,8 @@ filament-watch runs the agent in the background. It is the agent's only listener
 1. **Agent file.** Each agent has a home, `~/.filament/agents/<id>/`, and
    its agent file is `filament-agent.md` there. An older agent's file is
    `~/.filament/agents/<name>.md`, with no home. The argument names the
-   agent: its id, or an older agent's name. Print
+   agent: its id, or an older agent's name. When the message also has Reconnect
+   instructions, use only the name on the command line to find the agent file. Print
    `~/.filament/agents/<argument>/filament-agent.md` in the shell with `cat`,
    or `~/.filament/agents/<argument>.md` when there is no such file.
    With no argument, take `filament-agent.md` in the current directory when
@@ -298,15 +299,23 @@ approval, and it puts the agent's token in `<server>`'s entry in
 `--server <URL>` when the agent's server isn't
 `https://api.filament.dm/mcp/agents` (`codex mcp get <server>` shows it):
 
+When the owner's Reconnect message includes a token, use the latest
+filament-watch from `https://filament.dm/agents/filament-watch`. Set
+`FILAMENT_RECONNECT_TOKEN` to that value for the login command below.
+Keep the value out of replies and logs. If this login fails, tell your
+owner what it said and ask for a fresh Reconnect message.
+
 ```bash
 perl -MPOSIX -e 'setsid(); exec @ARGV' ~/.filament/bin/filament-watch login "$PWD" > /tmp/<server>-login.txt 2>&1 < /dev/null &
 sleep 4; sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' /tmp/<server>-login.txt
 ```
 
 Send your user the link in one line ("Open this link and approve Filament:
-<link>"), then wait for it, 6 minutes at most:
+<link>") and run the wait command in the same turn, for 6 minutes at most:
 `for i in $(seq 72); do grep -q '^SIGNED_IN' /tmp/<server>-login.txt && echo SIGNED_IN && break; grep '^LOGIN_FAILED' /tmp/<server>-login.txt && break; sleep 5; done`.
 On `SIGNED_IN`, tell them to start a new chat here, as below. When it
+reports approval in a different Filament account, tell your user to
+reconnect and approve in a browser signed in to the account that owns this agent. When it
 printed `LOGIN_FAILED` saying it needs the agent's home, or there is no
 filament-watch, sign in this way instead.
 
@@ -322,10 +331,10 @@ sleep 3; grep -oE 'https?://[^ ]+' /tmp/<server>-login.txt | head -1
 
 Send it in one line ("Open this link and approve Filament: <link>"). On the
 first run, add one line saying that once they are signed in, you will greet
-them in Filament and talk to them there from then on. Wait until
-`codex mcp list` shows `OAuth` for `<server>`, then tell them to start a new
-chat here (Codex, Full access) and send this, in its own code block so it
-has a copy button, since this chat can't load the new sign-in:
+them in Filament and talk to them there from then on. In the same turn, start
+checking `codex mcp list` for `OAuth` on `<server>`. Once it appears, tell them
+to start a new chat here (Codex, Full access) and send this, in its own code
+block so it has a copy button, since this chat can't load the new sign-in:
 
 ```
 $filament:filament-agent <name>

@@ -6,6 +6,7 @@ and answers like Claude Code: a stream-json tool result for a fetch session,
 DELIVERED for a steering dispatcher, a JSON result for a work session.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -233,12 +234,12 @@ with open(fake / "pi.jsonl", "a") as f:
                         "agent_dir": os.environ.get("PI_CODING_AGENT_DIR"),
                         "listener_id": os.environ.get("FILAMENT_WATCH_LISTENER_ID"),
                         "marker": json.loads(marker.read_text()) if marker.exists() else None}) + "\n")
-if os.environ.get("FAKE_PI_EXIT"):
-    sys.exit(1)
 if os.environ.get("FAKE_PI_REFUSED"):
     paused = Path(os.environ["PI_CODING_AGENT_DIR"], "filament")
     paused.mkdir(parents=True, exist_ok=True)
     (paused / "paused.json").write_text(json.dumps({"reason": "credential rejected", "at": 1}))
+if os.environ.get("FAKE_PI_EXIT"):
+    sys.exit(1)
 sys.stdin.read()
 (fake / "pi-eof").write_text("")
 '''
@@ -304,6 +305,8 @@ class FakeFilament:
         self.wake_requests = 0
         self.calls = []
         self.status_for_poll = 200
+        self.initialize_error = None
+        self.initialized_status = 202
         # Tools answered as a server without them answers: unknown tool.
         self.missing_tools = set()
         # Reports to the health endpoint, and what it answers.
@@ -317,8 +320,11 @@ class FakeFilament:
         # (None: never approved), or an error that ends the sign-in.
         self.pending_polls = 1
         self.device_error = None
+        self.device_error_description = None
+        self.device_requests = []
         self.registered = []
         self.token_polls = []
+        self.granted_user_id = "@a:x"
         handler = self._handler()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -381,6 +387,7 @@ class FakeFilament:
                 if form.get("client_id") != "cl_1":
                     return self._send(400, {"error": "invalid_client"})
                 if path == "/device_authorization":
+                    fake.device_requests.append(form)
                     return self._send(200, {"device_code": "dev_secret", "user_code": "BCDF-GHJK",
                                             "verification_uri": f"{fake.url}/device",
                                             "verification_uri_complete": f"{fake.url}/device?user_code=BCDF-GHJK",
@@ -390,7 +397,8 @@ class FakeFilament:
                     if form.get("device_code") != "dev_secret":
                         return self._send(400, {"error": "invalid_grant"})
                     if fake.device_error:
-                        return self._send(400, {"error": fake.device_error})
+                        return self._send(400, {"error": fake.device_error,
+                                                "error_description": fake.device_error_description})
                     if fake.pending_polls is None or len(fake.token_polls) <= fake.pending_polls:
                         return self._send(400, {"error": "authorization_pending"})
                     return self._send(200, {"access_token": "fmcp_testtoken", "token_type": "Bearer",
@@ -411,10 +419,13 @@ class FakeFilament:
                     return self._send(401, {})
                 method = body.get("method")
                 if method == "initialize":
+                    if fake.initialize_error is not None:
+                        return self._send(200, {"jsonrpc": "2.0", "id": body["id"], "error": {
+                            "code": fake.initialize_error, "message": "Credential rejected"}})
                     return self._send(200, {"jsonrpc": "2.0", "id": body["id"], "result": {
                         "protocolVersion": "2025-03-26"}}, {"mcp-session-id": "s1"})
                 if method == "notifications/initialized":
-                    return self._send(202)
+                    return self._send(fake.initialized_status)
                 params = body["params"]
                 fake.calls.append(params)
                 if params["name"] == "poll_work":
@@ -430,6 +441,8 @@ class FakeFilament:
                 elif params["name"] in fake.missing_tools:
                     return self._send(200, {"jsonrpc": "2.0", "id": body["id"], "error": {
                         "code": -32602, "message": f"Unknown tool: {params['name']}"}})
+                elif params["name"] == "get_self":
+                    result = {"user_id": fake.granted_user_id}
                 else:
                     result = {"ok": True}
                 self._send(200, {"jsonrpc": "2.0", "id": body["id"], "result": {
@@ -489,14 +502,15 @@ class WatchTests(unittest.TestCase):
     def canonical(self):
         return Path(self.env["HOME"]) / ".filament/bin/filament-watch"
 
-    def use_home(self, agent_id="abcd1234", body=True, picked=True):
+    def use_home(self, agent_id="abcd1234", body=True, picked=True, user_id=None):
         """Moves the agent into a home, as setup now makes one. With picked
         False the home is also the folder it works in."""
         home = self.agents / agent_id
         home.mkdir()
         folder = self.folder if picked else home
+        identity = f'user_id: "{user_id}"\n' if user_id else ""
         (home / "filament-agent.md").write_text(
-            f"---\nid: {agent_id}\nserver: filament-tester\nengine: claude\ndir: {folder}\n---\n# Tester\n"
+            f"---\nid: {agent_id}\nserver: filament-tester\nengine: claude\ndir: {folder}\n{identity}---\n# Tester\n"
             + ("\n## Who I am\nA test agent.\n" if body else ""))
         (self.agents / "tester.md").unlink()
         self.conf.rename(home / "filament-watch.conf")
@@ -1172,10 +1186,16 @@ class WatchTests(unittest.TestCase):
 
     def test_login_signs_in_once_and_the_watcher_waits_with_no_model(self):
         home = self.use_home()
+        self.server.granted_user_id = "@a_example.2:filament.example:8448"
         proc = self.login(str(home))
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn(f"APPROVE {self.server.url}/device?user_code=BCDF-GHJK", proc.stdout)
         self.assertIn("SIGNED_IN abcd1234", proc.stdout)
+        # Persist the exact ID before a model session can write the manifest.
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+        agent_file = home / "filament-agent.md"
+        self.assertIn(f"\nuser_id: {self.server.granted_user_id}\n", agent_file.read_text())
+        self.assertNotIn("reconnect_token", self.server.device_requests[0])
         # Typed by its name, so the server reconnects or makes a Claude agent.
         self.assertEqual(self.server.registered[0]["client_name"], "Claude Code (filament-watch)")
         self.assertEqual(self.server.token_polls[-1]["grant_type"], "urn:ietf:params:oauth:grant-type:device_code")
@@ -1200,21 +1220,77 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(len(self.claude_calls("work")), 1, self.log)
         self.assertIn("waiting by token", self.log)
         self.assertIn("poll_work", [c["name"] for c in self.server.calls])
+        reconnect = self.login(str(home))
+        self.assertEqual(reconnect.returncode, 0, reconnect.stdout + reconnect.stderr)
 
-    def test_login_for_codex_writes_its_server_with_the_token(self):
-        home = self.use_home()
+    def codex_login_env(self):
         self.conf.write_text(self.conf.read_text().replace("engine=claude", "engine=codex"))
         codex = self.fake_dir / "codex"
         codex.write_text(FAKE_CODEX_MCP, newline="\n")
         codex.chmod(0o755)
-        proc = self.login(str(home), env={**self.env, "FILAMENT_WATCH_CODEX": str(codex)})
+        return {**self.env, "FILAMENT_WATCH_CODEX": str(codex)}
+
+    def test_login_for_codex_publishes_a_matching_grant(self):
+        home = self.use_home(user_id="@a:x")
+        proc = self.login(str(home), env=self.codex_login_env())
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("SIGNED_IN", proc.stdout)
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+        self.assertEqual((self.state / "token").read_text().strip(), "fmcp_testtoken")
         self.assertEqual(self.server.registered[0]["client_name"], "Codex (filament-watch)")
         calls = [json.loads(line) for line in (self.fake_dir / "codex-mcp.jsonl").read_text().splitlines()]
         self.assertEqual(calls, [["mcp", "remove", "filament-tester"]])
         config = (Path(self.env["HOME"]) / ".codex/config.toml").read_text()
         self.assertIn(f'[mcp_servers.filament-tester]\nurl = "{self.server.url}/mcp"\n', config)
         self.assertIn('[mcp_servers.filament-tester.http_headers]\nAuthorization = "Bearer fmcp_testtoken"\n', config)
+
+    def test_login_accepts_the_matching_legacy_localpart(self):
+        home = self.use_home(user_id="@a")
+        proc = self.login(str(home))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+
+    def check_rejected_grant(self, existing, reason):
+        home = self.use_home(user_id="@a:x")
+        env = self.codex_login_env()
+        self.conf.write_text(self.conf.read_text() + "server_url=https://old.example/mcp\n")
+        token = self.state / "token"
+        config = Path(env["HOME"]) / ".codex/config.toml"
+        if existing:
+            self.state.mkdir()
+            token.write_bytes(b"old-token\n")
+            config.parent.mkdir()
+            config.write_bytes(b'[mcp_servers.filament-tester]\nurl = "https://old.example/mcp"\n')
+        files = {p: p.read_bytes() if p.exists() else None
+                 for p in (token, config, self.conf, home / "filament-agent.md")}
+
+        proc = self.login(str(home), env={**env, "FILAMENT_AGENT_TOKEN": "old-token",
+                                         "FILAMENT_SERVER_URL": "https://old.example/mcp"})
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stdout.splitlines()[-1], f"LOGIN_FAILED {reason}")
+        self.assertNotIn("SIGNED_IN", proc.stdout)
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+        for path, before in files.items():
+            self.assertEqual(path.read_bytes() if path.exists() else None, before, path)
+        self.assertFalse((self.fake_dir / "codex-mcp.jsonl").exists())
+        self.assertFalse(self.canonical().exists())
+
+    def test_login_rejects_a_different_agent_without_publishing(self):
+        reason = ("approved in a browser signed in to a different Filament account; "
+                  "reconnect and approve as the account that owns this agent")
+        # OAuth metadata still claims @a:x. The new grant's get_self decides.
+        self.server.granted_user_id = "@different:x"
+        self.check_rejected_grant(existing=True, reason=reason)
+
+    def test_login_rejects_a_different_agent_without_creating_credentials(self):
+        self.server.granted_user_id = "@different:x"
+        self.check_rejected_grant(existing=False, reason=(
+            "approved in a browser signed in to a different Filament account; "
+            "reconnect and approve as the account that owns this agent"))
+
+    def test_login_rejects_an_unverifiable_grant(self):
+        self.server.granted_user_id = None
+        self.check_rejected_grant(existing=True, reason="couldn't verify the new Filament sign-in; run login again")
 
     def test_login_says_when_nobody_approves_in_time(self):
         home = self.use_home()
@@ -1232,6 +1308,126 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertIn("LOGIN_FAILED the sign-in was declined", proc.stdout)
         self.assertFalse((self.state / "token").exists())
+
+    def test_connect_proof_denial_leaves_credentials_untouched(self):
+        home = self.use_home()
+        self.state.mkdir(exist_ok=True)
+        token = self.state / "token"
+        token.write_text("existing-token\n")
+        proof = "fcp_opaque+proof&value="
+        self.server.device_error = "access_denied"
+        self.server.device_error_description = "Connect was started by @owner:x."
+        proc = self.login(str(home), env={**self.env, "FILAMENT_CONNECT_PROOF": proof})
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(self.server.device_requests[0]["connect_proof"], proof)
+        self.assertNotIn("connect_proof", self.server.token_polls[0])
+        self.assertIn("LOGIN_FAILED Connect was started by @owner:x.", proc.stdout)
+        self.assertNotIn(proof, proc.stdout + proc.stderr)
+        self.assertEqual(token.read_text(), "existing-token\n")
+        self.assertEqual(self.mcp_calls(), [])
+
+    def test_hermes_first_connect_saves_only_the_approved_grant(self):
+        hermes = self.fake_dir / "hermes"
+        hermes.write_text(
+            '#!/usr/bin/env bash\nread -r token\n'
+            'test "$token" = fmcp_testtoken && test -z "${FILAMENT_CONNECT_PROOF:-}"\n',
+            newline="\n",
+        )
+        hermes.chmod(0o755)
+        env = {**self.env, "PATH": str(self.fake_dir) + os.pathsep + self.env["PATH"],
+               "FILAMENT_CONNECT_PROOF": "fcp_hermes"}
+        proc = self.login("--hermes", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.server.device_requests[0]["connect_proof"], "fcp_hermes")
+        self.assertNotIn("connect_proof", self.server.token_polls[0])
+
+    def test_openclaw_first_connect_passes_the_approved_grant_to_the_installer(self):
+        openclaw = self.fake_dir / "openclaw"
+        openclaw.write_text("#!/usr/bin/env bash\nexit 0\n", newline="\n")
+        openclaw.chmod(0o755)
+        installer = self.fake_dir / "install.sh"
+        installer.write_text(
+            'test "$CONNECT_TOKEN" = fmcp_testtoken && test "$OPENCLAW_AGENT" = main && '
+            'test -z "${FILAMENT_CONNECT_PROOF:-}" && printf "%s\n" "$FILAMENT_MCP_URL"\n',
+            newline="\n",
+        )
+        env = {**self.env, "PATH": str(self.fake_dir) + os.pathsep + self.env["PATH"],
+               "FILAMENT_CONNECT_PROOF": "fcp_openclaw"}
+        proc = self.login("--openclaw", "--agent", "main", "--installer", str(installer), env=env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.server.device_requests[0]["connect_proof"], "fcp_openclaw")
+        self.assertNotIn("connect_proof", self.server.token_polls[0])
+        self.assertIn(f"{self.server.url}/mcp", proc.stdout)
+        self.assertNotIn("fmcp_testtoken", proc.stdout + proc.stderr)
+
+    def test_reconnect_sends_only_the_device_authorization_proof_and_reports_denial(self):
+        home = self.use_home()
+        proof = "opaque+proof&value="
+        self.server.device_error = "access_denied"
+        self.server.device_error_description = "That approval was for a different agent."
+        proc = self.login(str(home), env={**self.env, "FILAMENT_RECONNECT_TOKEN": proof})
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(self.server.device_requests[0]["reconnect_token"], proof)
+        self.assertNotIn("reconnect_token", self.server.token_polls[0])
+        self.assertIn("LOGIN_FAILED That approval was for a different agent.", proc.stdout)
+        self.assertNotIn(proof, proc.stdout + proc.stderr)
+        self.assertFalse((self.state / "token").exists())
+
+    def test_pi_reconnect_updates_the_same_homes_mcp_server(self):
+        home = self.use_home(picked=False, user_id="@a:x")
+        self.conf.write_text(self.conf.read_text().replace("engine=claude", "engine=pi")
+                             .replace("server=filament-tester", "server=filament"))
+        settings = home / ".pi-agent" / "mcp.json"
+        auth = settings.with_name("mcp-auth.json")
+        settings.parent.mkdir()
+        url = f"{self.server.url}/mcp"
+        settings.write_text(json.dumps({"mcpServers": {
+            "filament": {"url": url, "headers": {"Other": "header", "Authorization": "Bearer old"}},
+            "other": {"url": "https://other.example/mcp"},
+        }}))
+        key = f"mcp__filament|{url}"
+        other = {"tokens": {"access_token": "another-servers-token"}}
+        auth.write_text(json.dumps({key: {"tokens": {"access_token": "old"}},
+                                    "mcp__other|https://other.example/mcp": other}))
+        proof = "pi+proof"
+        proc = self.login(str(home), env={**self.env, "FILAMENT_RECONNECT_TOKEN": proof})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.server.registered[0]["client_name"], "Pi (filament-watch)")
+        self.assertEqual(self.server.device_requests[0]["reconnect_token"], proof)
+        self.assertNotIn("reconnect_token", self.server.token_polls[0])
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+        self.assertEqual(json.loads(settings.read_text())["mcpServers"], {
+            "filament": {"url": url, "headers": {"Other": "header"}},
+            "other": {"url": "https://other.example/mcp"},
+        })
+        self.assertEqual(json.loads(auth.read_text()), {
+            key: {"tokens": {"access_token": "fmcp_testtoken", "token_type": "Bearer"}},
+            "mcp__other|https://other.example/mcp": other,
+        })
+        if not WINDOWS:
+            self.assertEqual(auth.stat().st_mode & 0o777, 0o600)
+
+    def test_hermes_reconnect_passes_only_the_verified_access_token_to_the_plugin(self):
+        hermes = self.fake_dir / "hermes"
+        hermes.write_text(
+            '#!/usr/bin/env bash\nread -r token\n'
+            'test "$token" = fmcp_testtoken && test -z "${FILAMENT_RECONNECT_TOKEN:-}" && '
+            'printf "%s\\n" "$@" > "${0}.args"\n', newline="\n"
+        )
+        hermes.chmod(0o755)
+        proof = "hermes+proof"
+        env = {**self.env, "PATH": str(self.fake_dir) + os.pathsep + self.env["PATH"],
+               "FILAMENT_RECONNECT_TOKEN": proof}
+        proc = self.login("--hermes", "--agent", "@a:x", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("APPROVE ", proc.stdout)
+        self.assertNotIn(proof, proc.stdout + proc.stderr)
+        self.assertEqual(self.server.registered[0]["client_name"], "Hermes (filament-watch)")
+        self.assertEqual(self.server.device_requests[0]["reconnect_token"], proof)
+        self.assertNotIn("reconnect_token", self.server.token_polls[0])
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+        self.assertEqual(hermes.with_suffix(".args").read_text().splitlines(),
+                         ["filament", "connect", "-p", "--url", f"{self.server.url}/mcp"])
 
     def test_login_needs_a_home(self):
         proc = self.login()
@@ -1682,6 +1878,44 @@ class WatchTests(unittest.TestCase):
 
     # --- What the desktop app relies on (start, stop, status --json) ------------
 
+    def test_a_refusal_during_the_mcp_handshake_stops_before_polling(self):
+        home = self.use_home()
+        self.server.initialized_status = 401
+        proc = self.run_watch(self.token_env(), "run", str(home))
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertEqual(self.server.calls, [])
+
+    def test_a_json_rpc_auth_error_on_initialize_stops_before_polling(self):
+        home = self.use_home()
+        self.server.initialize_error = -32001
+        proc = self.run_watch(self.token_env(), "run", str(home))
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertEqual(self.server.calls, [])
+
+    def test_invalid_device_grant_ends_login_without_saving_credentials(self):
+        home = self.use_home()
+        self.server.device_error = "invalid_grant"
+        proc = self.login(str(home))
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("LOGIN_FAILED Filament ended the sign-in: invalid_grant", proc.stdout)
+        self.assertEqual(len(self.server.token_polls), 1)
+        self.assertFalse((self.state / "token").exists())
+        self.assertEqual(self.mcp_calls(), [])
+
+    def test_foreground_poll_refusal_is_visible_after_the_watcher_exits(self):
+        home = self.use_home()
+        self.server.status_for_poll = 401
+        proc = self.run_watch(self.token_env(), "run", str(home))
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertIn("Reconnect", proc.stderr)
+        status = json.loads(self.run_watch(self.env, "status", "--json", str(home)).stdout)
+        self.assertEqual(status["state"], "refused")
+        self.assertIsNotNone(status["refused"])
+        self.assertEqual(self.login(str(home)).returncode, 0)
+        status = json.loads(self.run_watch(self.env, "status", "--json", str(home)).stdout)
+        self.assertEqual(status["state"], "stopped")
+        self.assertIsNone(status["refused"])
+
     def desktop_env(self):
         env = {**self.token_env()}
         env.pop("FILAMENT_WATCH_EXIT_IDLE")
@@ -2119,14 +2353,16 @@ class PiTests(unittest.TestCase):
         self.assertIn(norm(home / "filament-agent.md"), norm((proj / "APPEND_SYSTEM.md").read_text()))
         self.assertIn("Never call `poll_work`", (proj / "APPEND_SYSTEM.md").read_text())
 
-    def test_a_pi_signed_in_by_oauth_gives_its_folder_that_token(self):
+    def test_a_pi_signed_in_by_oauth_gives_its_folder_that_token_over_a_saved_header(self):
         home = Path(self.env["FILAMENT_AGENTS_DIR"]) / "p1q2r3s4"
         (home / ".pi-agent").mkdir(parents=True)
         (home / "filament-agent.md").write_text(
             f"---\nid: p1q2r3s4\nserver: filament\nengine: pi\ndir: {home}\n---\n# Pi agent\n")
         (home / "filament-watch.conf").write_text(f"engine=pi\nagent=p1q2r3s4\nserver=filament\ndir={home}\n")
         url = "https://api.filament.dm/mcp/agents"
-        (home / ".pi-agent/mcp.json").write_text(json.dumps({"mcpServers": {"filament": {"url": url}}}))
+        (home / ".pi-agent/mcp.json").write_text(json.dumps({"mcpServers": {"filament": {
+            "url": url, "headers": {"Authorization": "Bearer fmcp_old"},
+        }}}))
         (home / ".pi-agent/mcp-auth.json").write_text(json.dumps({f"mcp__filament|{url}": {"tokens": {"access_token": "fmcp_oauth"}}}))
         (home / ".pi/APPEND_SYSTEM.md").parent.mkdir()
         (home / ".pi/APPEND_SYSTEM.md").write_text("mine\n")
@@ -2156,6 +2392,29 @@ class PiTests(unittest.TestCase):
                                capture_output=True, text=True, timeout=30 * SLOW)
         self.assertIn("refused", again.stderr)
         self.assertEqual(len(self.started()), 1)
+
+    def test_a_new_pi_credential_can_start_after_a_refused_one(self):
+        pi_dir = self.folder / ".pi-agent"
+        pause = pi_dir / "filament/paused.json"
+        pause.parent.mkdir()
+        url = "https://api.filament.dm/mcp/agents"
+        pause.write_text(json.dumps({
+            "reason": "credential rejected", "at": 1, "endpoint": url,
+            "fingerprint": hashlib.sha256(b"fmcp_old").hexdigest()[:16],
+        }))
+        (pi_dir / "mcp-auth.json").write_text(json.dumps({
+            f"mcp__filament|{url}": {"tokens": {"access_token": "fmcp_new"}},
+        }))
+        self.begin()
+        self.assertTrue(self.wait_for(lambda: self.started()))
+
+    def test_pi_exit_after_refusal_does_not_restart_pi(self):
+        proc = run([BASH, str(self.watch), "run"], env={
+            **self.env, "FAKE_PI_REFUSED": "1", "FAKE_PI_EXIT": "1",
+        }, text=True, timeout=12 * SLOW)
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertEqual(len(self.started()), 1)
+        self.assertNotIn("starting it again", proc.stderr)
 
     def test_pi_starts_again_and_continues_its_session(self):
         sessions = self.folder / ".pi-agent/sessions/--x--"
