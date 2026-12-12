@@ -105,6 +105,7 @@ EOF
 # The value of a frontmatter key, without surrounding quotes.
 field() {
   awk -v key="$2" '
+    { sub(/\r$/, "") }
     NR == 1 && /^---$/ { inside = 1; next }
     inside && /^---$/ { exit }
     inside && index($0, key ":") == 1 {
@@ -116,21 +117,28 @@ field() {
     }' "$1"
 }
 
-# Sets a frontmatter key, replacing its line or adding one after the first ---.
+# Sets a frontmatter key, preserving its line ending or using the opening delimiter's.
 set_field() {
-  KEY=$2 VALUE=$3 perl -0pi -e '
+  KEY=$2 VALUE=$3 perl -Mopen=IO,:raw -0777 -pi -e '
     my ($k, $v) = ($ENV{KEY}, $ENV{VALUE});
-    s/\A(---\n(?:(?!---\n).*\n)*?)\Q$k\E:[^\n]*\n/$1$k: $v\n/ or s/\A---\n/---\n$k: $v\n/' "$1"
+    $updated = s/\A(---\r?\n(?:(?!---\r?\n).*\n)*?)\Q$k\E:[^\r\n]*(\r?\n)/$1$k: $v$2/
+      || s/\A(---(\r?\n))/$1$k: $v$2/;
+    END { exit 1 unless $updated }
+  ' "$1"
 }
 
 drop_field() {
-  KEY=$2 perl -0pi -e 'my $k = $ENV{KEY}; s/\A(---\n(?:(?!---\n).*\n)*?)\Q$k\E:[^\n]*\n/$1/' "$1"
+  KEY=$2 perl -Mopen=IO,:raw -0777 -pi -e '
+    my $k = $ENV{KEY};
+    s/\A(---\r?\n(?:(?!---\r?\n).*\n)*?)\Q$k\E:[^\r\n]*\r?\n/$1/;
+  ' "$1"
 }
 
 # Whether an agent file has anything under its title: the agent's first
 # session writes that, so an agent without it has had none yet.
 has_body() {
   awk '
+    { sub(/\r$/, "") }
     NR == 1 && /^---$/ { inside = 1; next }
     inside && /^---$/ { inside = 0; next }
     inside { next }
