@@ -308,6 +308,12 @@ def login(wait):
                 wr('oauth_client', client_id, mode=0o600)
         fields = {'client_id': client_id, 'scope': 'filament:agent:control'}
         reconnect_token = os.environ.pop('FILAMENT_RECONNECT_TOKEN', '')
+        connect_proof = os.environ.pop('FILAMENT_CONNECT_PROOF', '')
+        if connect_proof and reconnect_token:
+            print('LOGIN_FAILED use one setup proof at a time')
+            return 2
+        if connect_proof:
+            fields['connect_proof'] = connect_proof
         if reconnect_token:
             fields['reconnect_token'] = reconnect_token
         dev = oauth_post('/device_authorization', fields)
@@ -316,7 +322,10 @@ def login(wait):
             print('LOGIN_FAILED stale client; run --login again')
             return 2
         if not dev.get('device_code'):
-            print('LOGIN_FAILED device {}'.format(dev.get('error', 'no device_code')))
+            if connect_proof and dev.get('error') == 'invalid_grant':
+                print('LOGIN_FAILED this Connect request has ended; copy a new setup message from Filament')
+            else:
+                print('LOGIN_FAILED device {}'.format(dev.get('error', 'no device_code')))
             return 2
         with state_guard():
             wr('login.json', json.dumps({'client_id': client_id, 'device_code': dev['device_code'],
