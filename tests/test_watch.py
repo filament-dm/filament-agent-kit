@@ -1186,12 +1186,15 @@ class WatchTests(unittest.TestCase):
 
     def test_login_signs_in_once_and_the_watcher_waits_with_no_model(self):
         home = self.use_home()
+        self.server.granted_user_id = "@a_example.2:filament.example:8448"
         proc = self.login(str(home))
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn(f"APPROVE {self.server.url}/device?user_code=BCDF-GHJK", proc.stdout)
         self.assertIn("SIGNED_IN abcd1234", proc.stdout)
-        # First Connect has no previous identity to verify.
-        self.assertEqual(self.server.calls, [])
+        # Persist the exact ID before a model session can write the manifest.
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+        agent_file = home / "filament-agent.md"
+        self.assertIn(f"\nuser_id: {self.server.granted_user_id}\n", agent_file.read_text())
         self.assertNotIn("reconnect_token", self.server.device_requests[0])
         # Typed by its name, so the server reconnects or makes a Claude agent.
         self.assertEqual(self.server.registered[0]["client_name"], "Claude Code (filament-watch)")
@@ -1217,6 +1220,8 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(len(self.claude_calls("work")), 1, self.log)
         self.assertIn("waiting by token", self.log)
         self.assertIn("poll_work", [c["name"] for c in self.server.calls])
+        reconnect = self.login(str(home))
+        self.assertEqual(reconnect.returncode, 0, reconnect.stdout + reconnect.stderr)
 
     def codex_login_env(self):
         self.conf.write_text(self.conf.read_text().replace("engine=claude", "engine=codex"))
