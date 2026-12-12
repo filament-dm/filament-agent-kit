@@ -21,3 +21,13 @@ class PiGuideTests(unittest.TestCase):
             check=True,
         )
         self.assertEqual(result.stdout.splitlines(), ["/matched agent/.pi-agent", "mcp logout filament"])
+
+    def test_tokenless_reconnect_uses_native_verification_before_restart(self):
+        guide = GUIDE.read_text()
+        reconnect = guide.split("## Reconnect\n", 1)[1].split("\n## ", 1)[0]
+        native = guide.split("use Pi's built-in sign-in below.", 1)[1].split("\n## ", 1)[0]
+        tokenless = next(line for line in reconnect.splitlines() if "| Has no Reconnect token |" in line)
+        self.assertIn("built-in Pi sign-in and verification", tokenless)
+        self.assertIn("go straight to step 4", tokenless)
+        self.assertNotIn("SIGNED_IN", tokenless)
+        self.assertRegex(native, r'filament: connected[^\n]+return to \*\*Reconnect\*\* step 4')

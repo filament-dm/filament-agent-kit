@@ -1,6 +1,6 @@
 ---
 guide_id: pi
-version: "2026-12-12.2"
+version: "2026-12-12.3"
 ---
 
 # Connect a Pi agent to Filament
@@ -23,8 +23,16 @@ Your user asked you to connect a Pi agent to Filament. Set up a separate Pi dire
    FILAMENT_RECONNECT_TOKEN='<Reconnect token>' bash '<downloaded watcher>' login --server '<Server URL>' '<home>' > /tmp/filament-<id>-login.txt 2>&1 &
    ```
 
-   When the message has no token and an existing home matches, clear the old OAuth sign-in with `PI_CODING_AGENT_DIR="<home>/.pi-agent" pi mcp logout filament` before step 1 of **Part D**. When the message has no token and no home matches, ask the owner to copy a fresh Reconnect message from Filament.
-3. Share the URL from the `APPROVE` line, then wait in the same turn for `SIGNED_IN`. When login fails, show the error without the token and stop.
+   When the message has no token and no home matches, ask the owner to copy a fresh Reconnect message from Filament and stop.
+   When the message has no token and an existing home matches, clear the old OAuth sign-in with `PI_CODING_AGENT_DIR="<home>/.pi-agent" pi mcp logout filament`.
+   If logout fails, then show the error and stop.
+3. Finish sign-in using the method for your message.
+
+   | Reconnect message | Do |
+   | --- | --- |
+   | Has a Reconnect token | Share the URL from the watcher's `APPROVE` line. Wait in the same turn for `SIGNED_IN`. If login fails, then show the error without the token and stop. |
+   | Has no Reconnect token | Use **Part D**'s built-in Pi sign-in and verification with the matching home. When verification succeeds, go straight to step 4. |
+
 4. After sign-in succeeds, remove `<home>/.pi-agent/filament/paused.json` if present. Run `~/.filament/bin/filament-watch start "<home>"` and check that the same agent is reachable. If it stays silent, show the watcher status.
 
 ## Part A: check this computer
@@ -107,7 +115,7 @@ sleep 3; cat /tmp/filament-<id>-login.txt
    | --- | --- |
    | `Signed in to MCP server "filament"` | Go straight to step 3 to verify the connection. |
    | `Sign in to MCP server "filament" in your browser:` and then the sign-in link | Pi opens that link in your user's browser by itself. Go to step 2. |
-   | `Already signed in` | This home's agent directory is not a new one. Start again at Part B. |
+   | `Already signed in` | When reconnecting, stop and report that Pi still has a sign-in for this home. Otherwise, start again at Part B. |
 
 2. Show your user the full link from step 1 on its own line in backticks. In the same turn, run the `bash` command in step 3 to wait while they sign in.
 
@@ -125,7 +133,7 @@ for i in $(seq 1 41); do grep -q -E "Signed in|not completed|failed" /tmp/filame
 
    | Result | Do |
    | --- | --- |
-   | `Signed in to MCP server "filament" (N tools)`, then `filament: connected, N tools` with `poll_work` in the tool list | Success. The number of tools varies by server version. Go to Part E. |
+   | `Signed in to MCP server "filament" (N tools)`, then `filament: connected, N tools` with `poll_work` in the tool list | When reconnecting, return to **Reconnect** step 4. Otherwise, go to Part E. |
    | `was cancelled or not completed within 600 seconds` | Your user did not finish in time. Run step 1 again. |
    | The callback cannot reach this machine, as over SSH without port forwarding | Stop. Tell your user to run `PI_CODING_AGENT_DIR="<home>/.pi-agent" pi mcp login filament` themselves in a terminal here and paste the redirect URL when prompted. |
    | Any other failure | Show your user the last lines of the output and stop. |
