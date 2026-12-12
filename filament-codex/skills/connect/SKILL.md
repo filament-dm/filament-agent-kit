@@ -20,6 +20,7 @@ Rules for the whole setup:
 
 ## Before you start
 
+- On the first chat after the plugin is installed or its hook changes, Codex may show **Hooks need review**. Tell your user to choose **Review hooks**, open **SessionStart**, and press `t` to trust **Plugin - filament@filament**.
 - **Codex, not ChatGPT:** if `codex mcp list` fails or can't see `~/.codex`, this chat is probably in ChatGPT. Tell your user in one line to switch the menu at the top left to **Codex**, start a new chat with **Full access**, and paste the same message there. Stop.
 - **Server:** the skill's argument if it is a URL, else the address on a `Server:` line in your user's message, else `https://api.filament.dm/mcp/agents`. Call it `<server URL>`.
 
@@ -90,7 +91,7 @@ Writing `~/.codex/config.toml` and `~/.filament`, and reaching Filament, are out
    ```
 
    If it printed `MISSING_TOOLS`, then tell your user that filament-watch needs `jq` and `curl` (macOS 15 and later have both; on Linux, install them with the system's package manager), and stop.
-3. Send your user the link in one line: "If no browser opened, open this link and approve Filament: <link>"
+3. Send your user the link in one line ("If no browser opened, open this link and approve Filament: <link>") and run the wait command in step 4 in the same turn.
 4. Wait for the approval, with a timeout of 6 minutes. It prints `SIGNED_IN` once the agent is signed in:
 
    ```bash

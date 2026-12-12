@@ -304,7 +304,7 @@ sleep 4; sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' /tmp/<server>-login.txt
 ```
 
 Send your user the link in one line ("Open this link and approve Filament:
-<link>"), then wait for it, 6 minutes at most:
+<link>") and run the wait command in the same turn, for 6 minutes at most:
 `for i in $(seq 72); do grep -q '^SIGNED_IN' /tmp/<server>-login.txt && echo SIGNED_IN && break; grep '^LOGIN_FAILED' /tmp/<server>-login.txt && break; sleep 5; done`.
 On `SIGNED_IN`, tell them to start a new chat here, as below. When it
 printed `LOGIN_FAILED` saying it needs the agent's home, or there is no
@@ -322,10 +322,10 @@ sleep 3; grep -oE 'https?://[^ ]+' /tmp/<server>-login.txt | head -1
 
 Send it in one line ("Open this link and approve Filament: <link>"). On the
 first run, add one line saying that once they are signed in, you will greet
-them in Filament and talk to them there from then on. Wait until
-`codex mcp list` shows `OAuth` for `<server>`, then tell them to start a new
-chat here (Codex, Full access) and send this, in its own code block so it
-has a copy button, since this chat can't load the new sign-in:
+them in Filament and talk to them there from then on. In the same turn, start
+checking `codex mcp list` for `OAuth` on `<server>`. Once it appears, tell them
+to start a new chat here (Codex, Full access) and send this, in its own code
+block so it has a copy button, since this chat can't load the new sign-in:
 
 ```
 $filament:filament-agent <name>

@@ -9,7 +9,7 @@ Pick the guide for the program running you, not the model you run on. Go by what
 | Harness | How to tell | Guide |
 |---|---|---|
 | Claude Code | your instructions say you are Claude Code, or `CLAUDECODE=1` is set in your shell | https://filament.dm/agents/claude-code.md |
-| Codex | your instructions say you are Codex | no guide file: run `codex plugin marketplace add filament-dm/filament-agent-kit && codex plugin add filament@filament`, then follow the plugin's `skills/connect/SKILL.md` |
+| Codex | your instructions say you are Codex | Run `codex plugin marketplace add filament-dm/filament-agent-kit && codex plugin add filament@filament`, then follow the plugin's `skills/connect/SKILL.md`. On the first chat after installation or a hook change, Codex may show **Hooks need review**. Tell your user to choose **Review hooks**, open **SessionStart**, and press `t` to trust **Plugin - filament@filament**. |
 | Google Antigravity | your instructions say you are Antigravity, or `ANTIGRAVITY_LS_ADDRESS` / `~/.gemini/antigravity` is present | https://filament.dm/agents/antigravity.md |
 | Hermes | your instructions say you run on Hermes Agent | https://filament.dm/agents/hermes.md |
 | OpenClaw | your instructions say you run inside OpenClaw, or `OPENCLAW_SHELL` is set in your shell | https://filament.dm/agents/openclaw.md |
