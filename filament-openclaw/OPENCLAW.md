@@ -1,6 +1,6 @@
 ---
 guide_id: openclaw
-version: "2026-12-12.2"
+version: "2026-12-12.3"
 ---
 
 # Connect this OpenClaw to Filament
@@ -76,7 +76,12 @@ openclaw filament status < /dev/null
 | `connected as …` | Tell your owner you are connected and listening on Filament. |
 | `waiting for sign-in approval` | Your owner has not approved yet. Give them the link again. |
 | `sign-in expired` | Run **Part B** again. |
-| `sign-in refused` or `sign-in revoked` | Your owner deleted this agent in Filament, or it was signed out, and you are no longer on Filament. Tell your owner that, and that to connect again they press Connect for OpenClaw in the Filament app and send you the setup message. Do not run **Part B** until they do. A sign-in they did not start with Connect makes an agent they did not ask for. |
+| `sign-in refused` or `sign-in revoked` | Tell your owner Filament refused the sign-in and the gateway stopped listening. Follow the recovery table below. |
+
+| Agent in Filament | Do |
+| --- | --- |
+| Still listed | Ask your owner to choose **Reconnect** for this agent and follow the app's instructions. |
+| Deleted | Ask your owner to choose **Connect** for OpenClaw and send you the setup message. When you get that message, run **Part B**. |
 
 ## Troubleshooting
 
@@ -85,7 +90,7 @@ openclaw filament status < /dev/null
 | Following the gateway log | Run `openclaw logs --follow`. |
 | `Plugin activation or recovery failed` in the log, on OpenClaw 2026.9.5 or newer | Run `openclaw plugins reload filament-openclaw --wait`. |
 | The same, on an earlier supported version | Tell your owner to restart the gateway. `plugins reload` is not available there. |
-| `bearer rejected` | The agent was deleted in Filament, or its access was revoked. Your owner presses Connect again, and you repeat **Part B**. |
+| `bearer rejected` | Follow the recovery table above. |
 | An older install under the plugin id `filament-fcm` | Run `openclaw plugins uninstall filament-fcm`, then **Part A** again. |
 
 ## SmartWake: which messages reach you

@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-12.2"
+WATCH_VERSION="2026-12-12.3"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -613,11 +613,24 @@ mcp_init() {
     '{jsonrpc: "2.0", id: 1, method: "initialize",
       params: {protocolVersion: "2025-03-26", capabilities: {},
                clientInfo: {name: $name, version: $v}}}')" 30
-  [ "$HTTP_CODE" = 200 ] || return 1
+  case $HTTP_CODE in
+    401 | 403) return 2 ;;
+    200) ;;
+    *) return 1 ;;
+  esac
+  if jq -e '.error' "$STATE/.mcp-body" >/dev/null 2>&1; then
+    jq -e '.error.code == -32001' "$STATE/.mcp-body" >/dev/null 2>&1 && return 2
+    return 1
+  fi
   sid=$(tr -d '\r' < "$STATE/.mcp-headers" | awk -F': *' 'tolower($1) == "mcp-session-id" { print $2 }' | tail -1)
   [ -n "$sid" ] || sid=$(jq -r '.result._sessionId // empty' "$STATE/.mcp-body" 2>/dev/null)
   MCP_SID=$sid
   mcp_post '{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}' 30
+  case $HTTP_CODE in
+    401 | 403) return 2 ;;
+    2??) ;;
+    *) return 1 ;;
+  esac
   MCP_READY=1
 }
 
@@ -628,7 +641,7 @@ mcp_tool() {
   while [ $tries -lt 2 ]; do
     tries=$((tries + 1))
     if [ "$MCP_READY" != 1 ]; then
-      mcp_init || { [ "$HTTP_CODE" = 401 ] || [ "$HTTP_CODE" = 403 ] && return 2; return 1; }
+      mcp_init || return $?
     fi
     mcp_post "$(jq -nc --arg name "$name" --argjson args "$args" \
       '{jsonrpc: "2.0", id: 2, method: "tools/call", params: {name: $name, arguments: $args}}')" "$wait"
@@ -1710,7 +1723,6 @@ first_run() {
     mcp_tool get_self '{}' 30
     rc=$?
     if [ $rc = 2 ]; then
-      log "Filament refused this agent's sign-in, or it was deleted or disconnected; stopping"
       shutdown 3
     fi
     [ $rc = 0 ] || return 1
@@ -1845,14 +1857,28 @@ acquire_lock() {
   return 0
 }
 
-# Exits 0, or 3 when Filament refused the agent (the desktop app then stops
-# running it).
 SHUTTING_DOWN=""
+RECONNECT_HINT="Choose Reconnect in Filament and follow its sign-in instructions. If you deleted the agent, choose Connect to create one."
+
+clear_refused() {
+  [ -n "$AGENT_FILE" ] && grep -q '^refused:' "$AGENT_FILE" && drop_field "$AGENT_FILE" refused
+  rm -f "$STATE/refused"
+}
+
+# Records a refusal before exiting 3 so the supervisor, desktop app and
+# session-start hooks can surface it. On a normal shutdown, gives up the lease.
 shutdown() {
   local pidf pid
   [ -n "$SHUTTING_DOWN" ] && return 0
   SHUTTING_DOWN=1
   trap '' TERM INT
+  if [ "${1:-0}" = 3 ]; then
+    local refused
+    refused=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    printf '%s\n' "$refused" > "$STATE/refused"
+    [ -n "$AGENT_FILE" ] && set_field "$AGENT_FILE" refused "$refused"
+    log "Filament refused this agent's sign-in. $RECONNECT_HINT"
+  fi
   log "stopping"
   [ -n "$PI_PID" ] && stop_pid "$PI_PID"
   [ -n "$PI_MARKER" ] && rm -f "$PI_MARKER"
@@ -1895,12 +1921,43 @@ PI_MARKER=""
 # The Pi package pauses itself, with Pi still running, when Filament refuses
 # the agent's sign-in (deleted, disconnected or signed out).
 pi_refused() {
-  grep -q '"credential rejected"' "$AGENT_DIR/.pi-agent/filament/paused.json" 2>/dev/null
+  local pi_dir="$AGENT_DIR/.pi-agent" pause fingerprint token header url var current
+  pause="$pi_dir/filament/paused.json"
+  jq -e '.reason == "credential rejected"' "$pause" >/dev/null 2>&1 || return 1
+  fingerprint=$(jq -r '.fingerprint // empty' "$pause")
+  url=${FILAMENT_AGENT_API_BASE_URL:-$(pi_server_url "$pi_dir")}
+  token=$(pi_oauth_token "$pi_dir" "$url")
+  if [ -z "$fingerprint" ]; then
+    # Older pauses use the modification time of the OAuth sign-in file.
+    [ -z "$token" ] || [ ! "$pi_dir/mcp-auth.json" -nt "$pause" ]
+    return
+  fi
+  if [ -z "$token" ]; then
+    header=$(jq -r --arg u "$url" '.mcpServers.filament | select(.url == $u) | .headers.Authorization // empty' \
+      "$pi_dir/mcp.json" 2>/dev/null)
+    if [[ $header =~ ^Bearer[[:space:]]+(\$\{([A-Za-z_][A-Za-z0-9_]*)\}|([^[:space:]]+))$ ]]; then
+      var=${BASH_REMATCH[2]}
+      if [ -n "$var" ]; then token=${!var:-}; else token=${BASH_REMATCH[3]}; fi
+    fi
+  fi
+  [ -n "$token" ] || return 0
+  if command -v shasum >/dev/null 2>&1; then
+    current=$(printf '%s' "$token" | shasum -a 256 | cut -c1-16)
+  else
+    current=$(printf '%s' "$token" | sha256sum | cut -c1-16)
+  fi
+  [ -z "$current" ] || [ "$current" = "$fingerprint" ]
 }
 
-pi_stop_refused() {
-  log "Filament refused this agent's sign-in, or it was deleted or disconnected; stopping. To run it again, sign it in (PI_CODING_AGENT_DIR=.pi-agent pi mcp login filament), delete .pi-agent/filament/paused.json, then start the watcher."
-  shutdown 3
+pi_server_url() {
+  local url
+  url=$(jq -r '.mcpServers.filament.url | strings | select(test("^https?://[^[:space:]]+$"))' "$1/mcp.json" 2>/dev/null)
+  printf '%s\n' "${url:-https://api.filament.dm/mcp/agents}"
+}
+
+pi_oauth_token() {
+  jq -r --arg u "$2" '[.["mcp__filament|" + $u], .[$u]] | map(.tokens.access_token | strings | select(length > 0)) | first // empty' \
+    "$1/mcp-auth.json" 2>/dev/null
 }
 
 # A Pi started in the agent's folder is the agent: the folder's project .pi/
@@ -1911,13 +1968,12 @@ pi_stop_refused() {
 # hand-written APPEND_SYSTEM.md is left alone.
 pi_project_files() {
   local pi_dir="$AGENT_DIR/.pi-agent" proj="$AGENT_DIR/.pi" url header token packages tmp
-  url=$(jq -r '.mcpServers.filament.url // empty' "$pi_dir/mcp.json" 2>/dev/null)
-  [ -n "$url" ] || url=https://api.filament.dm/mcp/agents
-  header=$(jq -r '.mcpServers.filament.headers.Authorization // empty' "$pi_dir/mcp.json" 2>/dev/null)
-  if [ -z "$header" ]; then
-    token=$(jq -r --arg u "$url" '(.["mcp__filament|" + $u] // .[$u]).tokens.access_token // empty' \
-      "$pi_dir/mcp-auth.json" 2>/dev/null)
-    [ -n "$token" ] && header="Bearer $token"
+  url=$(pi_server_url "$pi_dir")
+  token=$(pi_oauth_token "$pi_dir" "$url")
+  if [ -n "$token" ]; then
+    header="Bearer $token"
+  else
+    header=$(jq -r '.mcpServers.filament.headers.Authorization // empty' "$pi_dir/mcp.json" 2>/dev/null)
   fi
   mkdir -p "$proj" && chmod 700 "$proj" || return 0
   # The token stays out of the folder's repository, if it has one.
@@ -1967,8 +2023,8 @@ pi_loop() {
   printf '{"pid":%s,"listener_id":"%s"}\n' "$$" "$LISTENER_ID" > "$PI_MARKER.tmp.$$" && mv -f "$PI_MARKER.tmp.$$" "$PI_MARKER"
   export FILAMENT_WATCH_LISTENER_ID="$LISTENER_ID"
   log "watching $NAME in $AGENT_DIR: pi, whose Filament package waits for work (filament-watch $WATCH_VERSION)"
-  pi_refused && pi_stop_refused
   while :; do
+    pi_refused && shutdown 3
     cont=""
     ls "$pi_dir"/sessions/*/*.jsonl >/dev/null 2>&1 && cont=--continue
     started=$(now)
@@ -1986,12 +2042,13 @@ pi_loop() {
     PI_PID=$!
     log "started pi (pid $PI_PID)${cont:+, continuing its session}"
     while kill -0 "$PI_PID" 2>/dev/null; do
-      pi_refused && pi_stop_refused
+      pi_refused && shutdown 3
       sleep 2
     done
     wait "$PI_PID"
     rc=$?
     PI_PID=""
+    pi_refused && shutdown 3
     ran=$(($(now) - started))
     [ "$ran" -ge 60 ] && delay=$base
     log "pi stopped (exit $rc) after ${ran}s; starting it again in ${delay}s"
@@ -2057,7 +2114,6 @@ watch_loop() {
         ;;
       1) delay=1 ;;
       2)
-        log "Filament refused this agent's sign-in, or it was deleted or disconnected; stopping"
         shutdown 3
         ;;
       3)
@@ -2197,8 +2253,6 @@ supervise() {
     RUN_PID=""
     [ -n "$STOPPING" ] && break
     if [ "$rc" = 3 ]; then
-      date -u +%Y-%m-%dT%H:%M:%SZ > "$STATE/refused"
-      [ -n "$AGENT_FILE" ] && set_field "$AGENT_FILE" refused "$(cat "$STATE/refused")"
       log "Filament refused this agent; it stays stopped until filament-watch start"
       break
     fi
@@ -2337,13 +2391,12 @@ start_cmd() {
   move_into_home
   install_canonical
   # A refused agent is tried again: its owner may have reconnected it.
-  [ -n "$AGENT_FILE" ] && grep -q '^refused:' "$AGENT_FILE" && drop_field "$AGENT_FILE" refused
-  rm -f "$STATE/refused"
+  clear_refused
   start_bg && return 0
   stop_and_wait
   refused=$(cat "$STATE/refused" 2>/dev/null)
   [ -z "$refused" ] || start_failed 3 refused \
-    "REFUSED: Filament refused $NAME's sign-in, or it was deleted or disconnected" ",\"refused\":$(jstr "$refused")"
+    "REFUSED: Filament refused $NAME's sign-in. $RECONNECT_HINT" ",\"refused\":$(jstr "$refused")"
   start_failed 1 failed "filament-watch for $NAME stopped right away; see $STATE/log"
 }
 
@@ -2514,7 +2567,7 @@ status_cmd() {
     return 0
   fi
   if [ -n "$pid" ]; then echo "running (pid $pid)"; else echo "not running"; fi
-  [ -n "$refused" ] && echo "Filament refused this agent on $refused; sign it in again, then run filament-watch start"
+  [ -n "$refused" ] && echo "Filament refused this agent on $refused. $RECONNECT_HINT"
   [ "$elsewhere" != null ] && echo "another listener holds this agent's work: $(printf '%s' "$elsewhere" | jq -r '.listener_id // "unknown"')"
   if [ "$login" = true ]; then
     if "$(launchctl_bin)" print "gui/$(id -u)/$(login_label)" >/dev/null 2>&1; then
@@ -2607,8 +2660,7 @@ install_login() {
     rm -f "$HOME/Library/LaunchAgents/$old.plist"
   fi
   install_canonical
-  [ -n "$AGENT_FILE" ] && grep -q '^refused:' "$AGENT_FILE" && drop_field "$AGENT_FILE" refused
-  rm -f "$STATE/refused"
+  clear_refused
   plist=$(login_plist)
   [ -f "$plist" ] && ! login_ours &&
     die "another folder's agent named $NAME already starts at login ($plist); run filament-watch uninstall in that folder first"
@@ -2849,6 +2901,7 @@ sign_in_cmd() {
   # A watcher already running waits through its engine; started again, it
   # uses the new sign-in.
   { watch_pid >/dev/null || sup_pid >/dev/null; } && restart=1
+  clear_refused
   echo "SIGNED_IN $NAME"
   if [ $restart = 1 ]; then
     "$SELF" stop "$AGENT_HOME" >/dev/null 2>&1

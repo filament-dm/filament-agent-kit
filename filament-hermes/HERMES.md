@@ -1,6 +1,6 @@
 ---
 guide_id: hermes
-version: "2026-12-12.2"
+version: "2026-12-12.3"
 ---
 
 # Connect this Hermes to Filament
@@ -82,11 +82,16 @@ Follow the first row that fits:
 
 | Result | Do |
 | --- | --- |
-| The latest Filament result is a refusal and your owner has not started another sign-in | Your owner deleted this agent in Filament, or it was signed out. Tell your owner, and tell them that to connect again they press Connect for Hermes in the Filament app and send you the setup message. |
+| The latest Filament result is a refusal and your owner has not started another sign-in | Tell your owner Filament refused the sign-in and the gateway stopped listening. Follow the recovery table below. |
 | No `EXIT` line yet | The sign-in is still in progress. If your owner has yet to approve, give them the link again. |
 | `EXIT 0` and the gateway is running | Tell your owner the gateway is running. Ask them to check for a greeting or a reply in Filament to confirm the connection. |
 | `EXIT 0` and the gateway is not running | Tell your owner the gateway is down and setup may still be in progress. End your turn and let the sign-in helper finish its retry. |
 | Any other failure | Show your owner the last lines of the sign-in output and stop. |
+
+| Agent in Filament | Do |
+| --- | --- |
+| Still listed | Ask your owner to choose **Reconnect** for this agent and follow the app's instructions. |
+| Deleted | Ask your owner to choose **Connect** for Hermes and send you the setup message. |
 
 The sign-in helper manages the gateway and retries once if the replacement fails to start. Leave gateway restarts and installs to the helper during setup. If your owner still has no greeting or reply after the handoff finishes, report that the connection is unconfirmed and share the gateway status.
 
