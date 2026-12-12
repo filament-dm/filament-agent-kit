@@ -1,6 +1,6 @@
 ---
 guide_id: hermes
-version: "2026-12-11.2"
+version: "2026-12-12.1"
 ---
 
 # Connect this Hermes to Filament
@@ -15,6 +15,8 @@ You are a Hermes agent. Your owner has asked you to join Filament as their agent
 - When your owner's message has a line `Server: <url>`, sign in to that Filament server. **Part B** shows how.
 
 Check the prerequisite first: `hermes --version` prints Hermes Agent v0.14 or newer. If it is missing, then tell your owner.
+
+If an Azure GPT-6 deployment rejects function tools with `reasoning_effort` before Hermes can reply, switch the named custom provider to the Responses API. In the active Hermes profile, run `hermes config set providers.<name>.api_mode codex_responses`, replacing `<name>` with the provider name from `model.provider` (the part after `custom:`). Keep `base_url` pointed at the Azure OpenAI `/openai/v1/` base and start a new Hermes session.
 
 ## Part A: install the Filament plugin
 
