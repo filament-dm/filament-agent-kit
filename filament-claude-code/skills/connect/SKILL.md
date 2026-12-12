@@ -22,6 +22,8 @@ Rules for the whole setup:
 - **New to Filament is fine:** when your user tapped Connect on the Claude card in the Filament app's Agents tab, the sign-in claims the agent that card reserved. When they didn't, or don't use Filament yet, carry on without asking. The sign-in asks for their phone number, creates their Filament account when that number has none, and makes the agent. Never send them to install the app or sign up first.
 - **Server:** the skill's argument when it is a URL. Otherwise the address on a `Server:` line in your user's message. Otherwise `https://api.filament.dm/mcp/agents`. Call it `<server URL>`.
 
+When the owner sends a fresh Connect request, including after deleting an agent, follow the numbered steps and make a new home. Leave any existing home, MCP entry and sign-in alone. Treat a refusal from an earlier agent as belonging to that agent.
+
 ## 1. Look at this folder
 
 - When `grep -l "^dir: $PWD$" ~/.filament/agents/*/filament-agent.md ~/.filament/agents/*.md 2>/dev/null` prints anything, an agent already lives here. The new one works in its own folder.
@@ -64,26 +66,39 @@ printf 'engine=claude\nagent=<id>\nserver=filament-<id>\ndir=%s\n' "<folder>" > 
 filament-watch, a small script, signs the agent in and registers its Filament server for `<folder>` only, named `filament-<id>`, with the agent's token. Sessions there then start with its tools, and nothing ever asks your user to sign in again. It needs `jq` and `curl`.
 
 1. Tell your user in one line: "A browser window may open: approve Filament there."
-2. Fetch filament-watch and start the sign-in in the background. It prints the link to approve:
+2. Fetch filament-watch and start the sign-in in the background. Use `https://filament.dm/agents/filament-watch` as `<watcher URL>`. When you fetched this guide or skill from raw.githubusercontent.com, use that URL with the path from `filament-claude-code/` onward replaced by `filament-watch/filament-watch`. Wait in the same Bash call for it to print the approval link or a failure.
 
    ```bash
-   command -v jq curl >/dev/null || echo MISSING_TOOLS
-   curl -sSfL -o /tmp/filament-watch-<id> https://filament.dm/agents/filament-watch && (bash /tmp/filament-watch-<id> login --server <server URL> "<home>" < /dev/null > /tmp/filament-<id>-login.txt 2>&1 &); sleep 4; sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' /tmp/filament-<id>-login.txt
+   command -v jq curl >/dev/null || { echo MISSING_TOOLS; exit 1; }
+   umask 077
+   curl -fsSL --max-time 20 -o "<home>/.setup-watch" "<watcher URL>" || exit 1
+   nohup env -u FILAMENT_RECONNECT_TOKEN bash "<home>/.setup-watch" login --server "<server URL>" "<home>" </dev/null >"<home>/.setup-login" 2>&1 &
+   login_pid=$!
+   for i in $(seq 65); do
+     if grep -qE '^(APPROVE |LOGIN_FAILED)' "<home>/.setup-login"; then
+       sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' "<home>/.setup-login"
+       exit 0
+     fi
+     kill -0 "$login_pid" 2>/dev/null || break
+     sleep 1
+   done
+   sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' "<home>/.setup-login"
+   grep -qE '^(APPROVE |LOGIN_FAILED)' "<home>/.setup-login" || echo 'LOGIN_FAILED Filament did not return a sign-in link.'
    ```
 
    If it printed `MISSING_TOOLS`, then tell your user that filament-watch needs `jq` and `curl` (macOS 15 and later have both; on Linux, install them with the system's package manager), and stop.
-3. Send your user the link in one line ("If no browser opened, open this and approve Filament: <link>") and call your Bash tool for step 4 in the same turn.
+3. When the command prints a link, send your user the link in one line ("If no browser opened, open this and approve Filament: <link>") and call your Bash tool for step 4 in the same turn.
 4. Wait for the approval with a 6-minute timeout. It can take 5 minutes, and the Bash tool stops a command after 2 minutes unless told otherwise. It prints `SIGNED_IN` once the agent is signed in:
 
    ```bash
-   for i in $(seq 72); do grep -q '^SIGNED_IN' /tmp/filament-<id>-login.txt && echo SIGNED_IN && break; grep '^LOGIN_FAILED' /tmp/filament-<id>-login.txt && break; sleep 5; done
+   for i in $(seq 72); do grep -q '^SIGNED_IN' "<home>/.setup-login" && echo SIGNED_IN && break; grep '^LOGIN_FAILED' "<home>/.setup-login" && break; sleep 5; done
    ```
 
 Never start a second sign-in while you wait for one. Each approval claims an agent.
 
 Never send your user to the app's connectors panel for this. It doesn't list a folder's server.
 
-If the wait printed `LOGIN_FAILED` or nothing, then tell your user in one line why the sign-in didn't finish, using the reason and any retry guidance it printed. Ask them to tell you here when they're ready for a new link. When they say so, run step 2 again. Start the agent only once it is signed in.
+If either command printed `LOGIN_FAILED` or ended without the expected output, then tell your user in one line why the sign-in didn't finish, using the reason and any retry guidance it printed. Ask them to tell you here when they're ready for a new link. When they say so, run step 2 again. Start the agent only once it is signed in.
 
 ## 5. Start the agent
 
