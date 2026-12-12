@@ -71,7 +71,8 @@ rules="You may use $tools freely in this session, for example to read, search or
 refused=$(field "$file" refused)
 if [ -n "$refused" ]; then
   echo "This folder is home to the Filament agent \`$name\`. Filament refused its sign-in on $refused, so its watcher is stopped."
-  echo "Tell your user that in one line. To bring it back, they reconnect it in Filament and sign it in again, then run \`$canonical start \"$here\"\`."
+  echo "When your user asks about this agent, tell them its watcher is stopped. If the agent still exists, they can use Reconnect in Filament and sign it in again."
+  echo "When your user sends a fresh Connect request, follow the connect skill to create a separate home and start a new device sign-in. Leave this agent's home and sign-in alone."
   echo "$rules"
   exit 0
 fi
