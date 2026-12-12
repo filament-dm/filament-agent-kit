@@ -1,6 +1,6 @@
 ---
 guide_id: hermes
-version: "2026-12-12.4"
+version: "2026-12-12.6"
 ---
 
 # Connect this Hermes to Filament
@@ -36,7 +36,7 @@ If an Azure GPT-6 deployment rejects function tools with `reasoning_effort` befo
 1. Run exactly:
 
 ```sh
-hermes plugins install filament-dm/filament-hermes --ref 343833c2e5accd3a3ccbe89a32ade6d8eb875b00 --enable --yes-deps --force < /dev/null
+hermes plugins install filament-dm/filament-hermes --ref abec6116bd0a22b354816d3a80b3bd7f26c0aac6 --enable --yes-deps --force < /dev/null
 ```
 
    It must print `Plugin filament enabled`.
