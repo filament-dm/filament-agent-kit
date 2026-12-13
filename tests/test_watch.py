@@ -1251,6 +1251,13 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
 
+    def test_login_accepts_the_matching_id_without_its_at(self):
+        # A model passing --agent can drop the @ from "@a:x".
+        home = self.use_home(user_id="a:x")
+        proc = self.login(str(home))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("SIGNED_IN", proc.stdout)
+
     def check_rejected_grant(self, existing, reason):
         home = self.use_home(user_id="@a:x")
         env = self.codex_login_env()
