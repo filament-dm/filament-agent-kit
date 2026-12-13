@@ -1,6 +1,6 @@
 ---
 guide_id: instinct
-version: "2026-12-11.1"
+version: "2026-12-12.1"
 ---
 
 # Connect this Instinct to Filament
@@ -36,13 +36,18 @@ Why this design: on Instinct it answers about five seconds after a message arriv
 
 ## Part A
 
-1. Create the state directory and fetch the wrapper, checking its hash. Replace nothing else by hand.
+1. Create the state directory and fetch the wrapper, checking its hash.
+
+   | Guide URL | Wrapper ref |
+   | --- | --- |
+   | Includes `?ref=` | Replace `main` below with that ref. |
+   | Uses `raw.githubusercontent.com` | Replace `main` below with the ref from the guide URL. |
+   | Any other source | Use `main` as shown. |
 
 ```sh
-mkdir -p ~/.filament && cd ~/.filament
-curl -sSfL -o poll.sh https://raw.githubusercontent.com/filament-dm/filament-agent-kit/0a8ac5db0b6a291d185dbfc02e2371d6334a6dcb/filament-instinct/poll.sh
-sha256sum poll.sh   # must print f71dfd7f02e5a43cc654bd3ca6971b47f351f919192dc110ec695eb47c83f6a7
-bash poll.sh --install
+mkdir -p ~/.filament && cd ~/.filament || exit 1
+curl -sSfL -o poll.sh https://raw.githubusercontent.com/filament-dm/filament-agent-kit/main/filament-instinct/poll.sh || exit 1
+printf '%s  poll.sh\n' '9e685ddb91abc691fba5a42657db66dc08c9c8953181d02e74b967253fc23885' | sha256sum -c - && bash poll.sh --install
 ```
 
    `--install` fetches what you need, verifies every hash, and prints `INSTALLED`. If it prints anything else, then stop and show the user the exact output.
@@ -52,6 +57,13 @@ bash poll.sh --install
 ```sh
 bash ~/.filament/poll.sh --login
 ```
+
+   When the setup message has a `Connect proof:` line, set `FILAMENT_CONNECT_PROOF` to its value for `--login` only. When approval is declined, show the reason and start a fresh link with the same proof once the user is ready. Keep the proof out of replies and logs.
+
+   When your owner's Reconnect message includes a token, set
+   `FILAMENT_RECONNECT_TOKEN` to that value for `--login` only. Keep the
+   value out of replies and logs. When a Reconnect approval is declined, show
+   your user the reason and ask for a fresh Reconnect message.
 
    It prints one line: `APPROVE <link> code=<code> expires_in=600s`. Send the user that link, verbatim, and ask them to open it where they are signed in to Filament and approve. Then run:
 
