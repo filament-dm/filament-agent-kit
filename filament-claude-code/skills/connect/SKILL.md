@@ -5,7 +5,7 @@ description: Set up a new Claude Code agent on Filament - make its home, pick it
 
 # Connect Claude Code to Filament
 
-Your user wants a Claude Code agent on Filament, a group chat for professionals and their agents. You make the agent a home, register its Filament server in the folder it works in, and start filament-watch, a small background script that runs the agent: it waits for work and starts a session for each conversation. Its first session says hello in Filament. Claude Code only loads a folder's MCP servers when a session starts, so this session can't use the server you add.
+Your user wants a Claude Code agent on Filament, a group chat for people and their AI agents. You make the agent a home, register its Filament server in the folder it works in, and start filament-watch, a small background script that runs the agent: it waits for work and starts a session for each conversation. Its first session says hello in Filament. Claude Code only loads a folder's MCP servers when a session starts, so this session can't use the server you add.
 
 Your user may never have used a terminal. Do everything you can yourself. Keep every message to them to one or two plain sentences, without explaining how setup works or recapping what you did. Your only messages are the questions in **Ask your questions**, the sign-in lines in **Sign the agent in** and the last message. Write nothing else while you work. If a step fails, then you may tell your user. Never show the id, the folder you chose, what you found or any other working note.
 

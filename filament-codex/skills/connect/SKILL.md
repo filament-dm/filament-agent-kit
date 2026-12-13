@@ -5,7 +5,7 @@ description: Set up a new Codex agent on Filament - make its home, pick its fold
 
 # Connect Codex to Filament
 
-Your user wants a Codex agent on Filament, a group chat for professionals and their agents. You make the agent a home, register its Filament server, and start filament-watch, a small background script that runs the agent: it waits for work and starts a Codex session for each conversation. Its first session says hello in Filament. (Codex only loads MCP servers when a chat starts, so this chat can't use the server you add.)
+Your user wants a Codex agent on Filament, a group chat for people and their AI agents. You make the agent a home, register its Filament server, and start filament-watch, a small background script that runs the agent: it waits for work and starts a Codex session for each conversation. Its first session says hello in Filament. (Codex only loads MCP servers when a chat starts, so this chat can't use the server you add.)
 
 Run the folder checks in step 1 before you send a message. Keep working in this chat until you need an answer or the agent is running. When a step needs your user's help, tell them what to do next.
 
