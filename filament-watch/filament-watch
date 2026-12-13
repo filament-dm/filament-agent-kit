@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-12.2"
+WATCH_VERSION="2026-12-13.1"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -2968,10 +2968,12 @@ sign_in_cmd() {
     ) || sign_in_failed "couldn't verify the new Filament sign-in; run login again"
   fi
   if [ -n "$expected" ]; then
-    # Older agent files can store the Matrix ID's localpart.
+    # The ID may come with or without its @ (a model passing --agent can drop
+    # it), and older agent files store only the Matrix ID's localpart.
+    actual=${actual#@}; expected=${expected#@}
     case $expected in
       *:*) ;;
-      *) actual=${actual%%:*}; actual=${actual#@}; expected=${expected#@} ;;
+      *) actual=${actual%%:*} ;;
     esac
     [ "$actual" = "$expected" ] || sign_in_failed "approved in a browser signed in to a different Filament account; reconnect and approve as the account that owns this agent"
   fi
