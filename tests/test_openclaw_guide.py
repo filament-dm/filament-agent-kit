@@ -11,7 +11,7 @@ GUIDE = Path(__file__).resolve().parents[1] / "filament-openclaw" / "OPENCLAW.md
 
 
 def run_login(watcher):
-    section = GUIDE.read_text().split("When your owner's message has a `Connect proof:` line", 1)[1]
+    section = GUIDE.read_text().split("1. Identify your OpenClaw agent ID", 1)[1]
     command = section.split("```sh\n", 1)[1].split("```", 1)[0]
     command = command.replace("<downloaded watcher>", str(watcher))
     return subprocess.run(
