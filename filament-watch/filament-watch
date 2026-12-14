@@ -61,6 +61,19 @@ log() {
 }
 now() { date +%s; }
 
+# Atomic directory creation for locks and id claims. uutils coreutils mkdir
+# (Ubuntu 26.04's default /usr/bin/mkdir) can return 0 to two concurrent
+# callers racing on the same path, so call mkdir(2) directly when possible.
+atomic_mkdir() {
+  if [ -z "$ON_WINDOWS" ] && command -v perl >/dev/null 2>&1; then
+    perl -e 'exit(mkdir($ARGV[0]) ? 0 : 1)' -- "$1" 2>/dev/null
+  elif [ -z "$ON_WINDOWS" ] && command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import os, sys; os.mkdir(sys.argv[1])' "$1" 2>/dev/null
+  else
+    mkdir "$1" 2>/dev/null
+  fi
+}
+
 usage() {
   cat <<'EOF'
 Usage: filament-watch [command] [path]
@@ -182,7 +195,7 @@ new_id() {
     id=$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom 2>/dev/null | head -c 8)
     [ ${#id} = 8 ] || continue
     [ -e "$AGENTS_DIR/$id.md" ] && continue
-    mkdir "$AGENTS_DIR/$id" 2>/dev/null && { printf '%s' "$id"; return 0; }
+    atomic_mkdir "$AGENTS_DIR/$id" && { printf '%s' "$id"; return 0; }
   done
   return 1
 }
@@ -1849,7 +1862,7 @@ is_watcher() {
 
 acquire_lock() {
   local old tries=0
-  while ! mkdir "$STATE/lock" 2>/dev/null; do
+  while ! atomic_mkdir "$STATE/lock"; do
     old=$(cat "$STATE/lock/pid" 2>/dev/null)
     is_watcher "$old" && die "a watcher for $NAME already runs (pid $old)"
     # No pid yet: another watcher may be between its mkdir and its pid; a
@@ -2238,7 +2251,7 @@ supervise() {
   next=$(printf '%s' "${FILAMENT_WATCH_BACKOFF_S:-30}" | tr -cd 0-9)
   next=${next:-30}
   local old tries=0
-  while ! mkdir "$STATE/supervisor" 2>/dev/null; do
+  while ! atomic_mkdir "$STATE/supervisor"; do
     old=$(cat "$STATE/supervisor/pid" 2>/dev/null)
     is_watcher "$old" && die "a supervisor for $NAME already runs (pid $old)"
     # No pid yet: another supervisor may be between its mkdir and its pid.
@@ -2348,7 +2361,7 @@ missing_tools() {
 # the second says it already runs.
 start_lock() {
   local tries=0 home
-  while ! mkdir "$STATE/starting" 2>/dev/null; do
+  while ! atomic_mkdir "$STATE/starting"; do
     # Moved into its home meanwhile (a `migrate`): carried on from there.
     if [ -z "$AGENT_HOME" ] && [ ! -d "$STATE" ] && home=$(home_for "$AGENT_DIR"); then
       load_home "$home"
