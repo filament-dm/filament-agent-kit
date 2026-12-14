@@ -81,8 +81,6 @@ filament-watch, a small script, signs the agent in and adds its server to `~/.co
 
 Writing `~/.codex/config.toml` and `~/.filament`, and reaching Filament, are outside Codex's sandbox. If a command is refused, tell your user in one line to switch this chat's access to **Full access** (or approve the request), then run it again.
 
-When the setup message has a `Connect proof:` line, add `FILAMENT_CONNECT_PROOF="<proof>"` after `env -u FILAMENT_RECONNECT_TOKEN` in step 2. Use the same proof for a fresh sign-in link after an account mismatch. Keep it out of replies and logs.
-
 1. Tell your user in one line: "A browser window may open: approve Filament there." Start sign-in in the same turn.
 2. Fetch filament-watch and start the sign-in. Use the setup message's `Watcher:` URL when present. Otherwise, use `https://filament.dm/agents/filament-watch`. Codex stops whatever a command started when the command ends, so the sign-in runs in a session of its own. Set the command timeout to at least 90 seconds.
 

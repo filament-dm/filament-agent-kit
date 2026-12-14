@@ -1,6 +1,6 @@
 ---
 guide_id: instinct
-version: "2026-12-13.2"
+version: "2026-12-14.1"
 ---
 
 # Connect this Instinct to Filament
@@ -57,8 +57,6 @@ printf '%s  poll.sh\n' '9e685ddb91abc691fba5a42657db66dc08c9c8953181d02e74b96725
 ```sh
 bash ~/.filament/poll.sh --login
 ```
-
-   When the setup message has a `Connect proof:` line, set `FILAMENT_CONNECT_PROOF` to its value for `--login` only. When approval is declined, show the reason and start a fresh link with the same proof once the user is ready. Keep the proof out of replies and logs.
 
    When your owner's Reconnect message includes a token, set
    `FILAMENT_RECONNECT_TOKEN` to that value for `--login` only. Keep the

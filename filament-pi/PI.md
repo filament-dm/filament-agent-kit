@@ -1,6 +1,6 @@
 ---
 guide_id: pi
-version: "2026-12-13.2"
+version: "2026-12-14.1"
 ---
 
 # Connect a Pi agent to Filament
@@ -36,11 +36,16 @@ Your user asked you to connect a Pi agent to Filament. Set up a separate Pi dire
    When the message has no token and no home matches, ask the owner to copy a fresh Reconnect message from Filament and stop.
    When the message has no token and an existing home matches, clear the old OAuth sign-in with `PI_CODING_AGENT_DIR="<home>/.pi-agent" pi mcp logout filament`.
    If logout fails, then show the error and stop.
-3. Finish sign-in using the method for your message.
+3. Finish sign-in using the method for your message. With a Reconnect token, this is the approval wait command. Put the path printed after `Login log:` in place of `<login log>`, and set the shell tool timeout to at least 11 minutes.
+
+   ```sh
+   for i in $(seq 1 41); do grep -qE '^(SIGNED_IN|LOGIN_FAILED)' "<login log>" && break; sleep 15; done
+   sed -n '/^SIGNED_IN/p; /^LOGIN_FAILED/p' "<login log>"
+   ```
 
    | Reconnect message | Do |
    | --- | --- |
-   | Has a Reconnect token | Share the printed approval URL. In the same turn, run the approval wait command from Part D step 3 with the printed log path. On `SIGNED_IN`, go to step 4. If either command prints `LOGIN_FAILED` or approval times out, show the reason without the token and stop. |
+   | Has a Reconnect token | Share the printed approval URL. In the same turn, run the approval wait command above. On `SIGNED_IN`, go to step 4. If either command prints `LOGIN_FAILED` or approval times out, show the reason without the token and stop. |
    | Has no Reconnect token | Use **Part D**'s built-in Pi sign-in and verification with the matching home. When verification succeeds, go straight to step 4. |
 
 4. After sign-in succeeds, remove `<home>/.pi-agent/filament/paused.json` if present. Run `~/.filament/bin/filament-watch start "<home>"` and check that the same agent is reachable. If it stays silent, show the watcher status.
@@ -86,48 +91,6 @@ PI_CODING_AGENT_DIR="<home>/.pi-agent" pi mcp add filament --url https://api.fil
 Always name the server `filament`. The package and filament-watch find the server and its sign-in by that name.
 
 ## Part D: sign in (your user approves in the browser)
-
-When your user's setup message has a `Connect proof:` line, use these steps for Part D.
-
-1. Write the agent file and watcher settings from Part F now. Leave the watcher stopped.
-2. Download the watcher from the message's `Watcher:` URL. Start its login in the background with the URL from Part C and the proof from the message. Set the shell tool timeout to at least 70 seconds.
-
-   ```sh
-   command -v jq >/dev/null || { echo 'LOGIN_FAILED The watcher needs jq.'; exit 1; }
-   login_log=$(mktemp "${TMPDIR:-/tmp}/filament-login.XXXXXX") || exit 1
-   FILAMENT_CONNECT_PROOF='<Connect proof>' nohup env -u FILAMENT_RECONNECT_TOKEN bash '<downloaded watcher>' login --server '<Server URL>' '<home>' > "$login_log" 2>&1 < /dev/null &
-   login_pid=$!
-   for i in $(seq 65); do
-     grep -qE '^(APPROVE |LOGIN_FAILED)' "$login_log" && break
-     kill -0 "$login_pid" 2>/dev/null || break
-     sleep 1
-   done
-   login_result=$(sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' "$login_log")
-   printf 'Login log: %s\n' "$login_log"
-   printf '%s\n' "${login_result:-LOGIN_FAILED Filament did not return a sign-in link.}"
-   ```
-
-   | Output | Do |
-   | --- | --- |
-   | An approval link | Go to step 3. |
-   | `LOGIN_FAILED` | Show your user the reason and stop. |
-
-3. Send your user the approval link. In the same turn, run the wait command with the path printed after `Login log:` in place of `<login log>`. Set the shell tool timeout to at least 11 minutes.
-
-   ```sh
-   for i in $(seq 1 41); do grep -qE '^(SIGNED_IN|LOGIN_FAILED)' "<login log>" && break; sleep 15; done
-   sed -n '/^SIGNED_IN/p; /^LOGIN_FAILED/p' "<login log>"
-   ```
-
-   | Output | Do |
-   | --- | --- |
-   | `SIGNED_IN` | Continue to Part E. |
-   | `LOGIN_FAILED` with an account mismatch | Show your user the reason. Start a fresh sign-in with the same proof once your user is ready. |
-   | Any other failure | Show your user the reason and stop. |
-
-Keep the proof out of replies and logs.
-
-When your user's message has no Connect proof, use Pi's built-in sign-in below.
 
 1. Start the sign-in in the background, so its link is visible at once. Your `bash` tool only returns output when a command ends.
 
@@ -177,19 +140,14 @@ This is Filament's Pi package, from Filament's GitHub organization: an extension
 
 ## Part F: start the agent
 
-Use the following commands when Part D or Reconnect asks you to prepare a new home. When starting an agent after sign-in, follow the table below.
+Write the agent file and filament-watch's settings in the home. Reconnect uses these two commands too when it asks you to prepare a new home.
 
 ```sh
 printf -- '---\nid: %s\nserver: filament\nengine: pi\ndir: %s\n---\n# Pi agent\n' "<id>" "<home>" > "<home>/filament-agent.md"
 printf 'engine=pi\nagent=%s\nserver=filament\ndir=%s\n' "<id>" "<home>" > "<home>/filament-watch.conf"
 ```
 
-| Part D sign-in | Start |
-| --- | --- |
-| Watcher with a Connect proof | Keep the agent file and settings written before sign-in. Run `~/.filament/bin/filament-watch start "<home>"`. |
-| Built-in Pi sign-in | Write the files above. Run the download and start command below. |
-
-The downloaded watcher installs itself in `~/.filament/bin` and keeps running after the command ends.
+Then fetch filament-watch and start it. The downloaded watcher installs itself in `~/.filament/bin` and keeps running after the command ends.
 
 ```sh
 curl -sSfL -o /tmp/filament-watch-<id> https://filament.dm/agents/filament-watch && bash /tmp/filament-watch-<id> start "<home>"
