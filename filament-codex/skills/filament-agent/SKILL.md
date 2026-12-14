@@ -155,8 +155,10 @@ first and do the rest of the setup after it.
    `display_name`.
 4. **Say hello now.** Greet as step 5 of Setup says, with the `poll_work`
    result from step 1. This first hello is one sentence: greet your user by
-   name, say you are `<display_name>`, connected, and finishing your setup.
-   Put nothing else in it: no file paths, no word on how you run, no
+   name, say you are `<display_name>`, connected and finishing your setup,
+   and ask them to give you a few minutes: "Hi Pat, I'm Codette,
+   connected and finishing my setup, give me a few minutes." Put nothing
+   else in it: no file paths, no word on how you run, no
    channels. Your avatar and **Look around** get their own messages. When
    your user chose no name in step 3, add one short sentence saying they
    can rename you by telling you a new name, as **Renaming yourself**

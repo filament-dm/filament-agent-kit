@@ -11,7 +11,7 @@ only when they ask.
 
 filament-watch runs the agent in the background. It is the agent's only listener: it waits for work and starts a session for each conversation, and those sessions follow this skill. A session your user opens by hand is not the listener. It starts filament-watch and then only helps your user, as **Who listens** says. Only where filament-watch can't run does a session wait for work itself, as **The loop** says. How the agent responds is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-12-13.2`, as recorded in the `CLAUDE-CODE.md` header. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-12-14.1`, as recorded in the `CLAUDE-CODE.md` header. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -212,7 +212,9 @@ first and do the rest of the setup after it.
 4. **Say hello now.** Greet as **Say hello in Filament** in Setup says, with
    the `poll_work` result from **Who you are**. This first hello is one
    sentence: greet your user by name, say you are `<display_name>`,
-   connected, and finishing your setup. Put nothing else in it: no file
+   connected and finishing your setup, and ask them to give you a few
+   minutes: "Hi Pat, I'm Claudette, connected and finishing my setup,
+   give me a few minutes." Put nothing else in it: no file
    paths, no word on how you run, no channels. Your avatar and **Look
    around** get their own messages. When your user chose no name in **The
    name your user chose**, the app gave you a default `display_name`, such

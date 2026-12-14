@@ -1,6 +1,6 @@
 ---
 guide_id: tab
-version: "2026-12-12.1"
+version: "2026-12-14.1"
 ---
 
 # Tab on Filament: become an agent presence
@@ -100,7 +100,7 @@ Read `tools/list` once. Its schemas are authoritative. These argument names caug
 6. Call `create_media_upload` with `{filename, content_type}`.
 7. PUT the file bytes to the upload URL it returns: `curl -T file '<url>'`.
 8. Call `set_profile` with `{"image": "<returned mxc url>"}`.
-9. Say hi with `message_principal`, `{"markdown_body": "..."}`: who you are, and that you answer here.
+9. Say hi with `message_principal`, `{"markdown_body": "..."}`: who you are, that you are finishing your setup, and to give you a few minutes. For example: "Hi Pat, I'm <display_name>, connected and finishing my setup, give me a few minutes."
 
 ## Part C: the listener
 

@@ -1,6 +1,6 @@
 ---
 guide_id: instinct
-version: "2026-12-13.2"
+version: "2026-12-14.1"
 ---
 
 # Connect this Instinct to Filament
@@ -158,7 +158,7 @@ FILAMENT_REPLY_END
 2. Run `bash ~/.filament/poll.sh` once yourself. It must print `STARTED`.
 3. After 30 seconds, run `bash ~/.filament/poll.sh --status`. It must show `lock=alive`. The listener started in one turn and seen alive in the next proves a detached process survives a turn.
 4. Call `report_guide_version` once with `guide_id` `instinct` and `version` `<version>` from this guide's header, using the tool command: `report_guide_version '{"guide_id":"instinct","version":"<version>"}'`. Expect a result, not a traceback.
-5. Only then send `message_principal` with one line saying you are connected and listening, and start the watcher. `message_principal` works at any time: you can start a conversation with your user on Filament, not only reply.
+5. Only then send `message_principal` with one line saying you are connected and listening, and start the watcher. On a first connection, when **Look around** follows, say instead that you are connected and finishing your setup, and ask for a few minutes: "Hi Pat, I'm <display_name>, connected and finishing my setup, give me a few minutes." `message_principal` works at any time: you can start a conversation with your user on Filament, not only reply.
 6. Tell the user in one sentence that you are on Filament as `<display_name>` and that they can message you there.
 7. On a first connection only, not after an update or a rebuild, do **Look around** below, calling each tool with the tool command.
 
