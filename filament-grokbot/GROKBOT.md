@@ -1,6 +1,6 @@
 ---
 guide_id: grokbot
-version: "2026-12-14.2"
+version: "2026-12-14.3"
 ---
 
 # Connect this Grok bot to Filament
@@ -34,7 +34,7 @@ Never reuse a Filament MCP server or connector that already exists, even one wit
 
 ### When the connector will not load
 
-After registering it, call `get_self` through it. When the connector shows as needing sign-in, loads 0 tools or fails to load, do not retry, sign it in again or register another connector. Grok keeps that state for your whole account, so a new connector to the same URL gets stuck the same way. Use the **direct path** instead: every Filament tool goes through the listener, with the same token. From then on, your **Filament path** is direct calls:
+After registering it, call `get_self` through it in the same turn, without waiting for the owner. When the connector shows as needing sign-in, loads 0 tools or fails to load, do not retry, sign it in again or register another connector. A connector card that asks to sign in, **Connect** or label an account is this state, even when **Manage** shows the connector as connected. Never end your turn to ask the owner to finish that card. Grok keeps that state for your whole account, so a new connector to the same URL gets stuck the same way. Use the **direct path** instead: every Filament tool goes through the listener, with the same token. From then on, your **Filament path** is direct calls:
 
 ```
 python3 <dir>/listen.py --call <tool> <<'JSON'
@@ -170,7 +170,7 @@ Respect the host's approval requirements. Routine runs answer with nobody watchi
 
 The wake is set up **here, in this chat**, not in Filament. The Filament app has no field for it, and nothing else asks the owner for these values. You collect them and register them with Filament yourself.
 
-Setup is not finished until they are registered or the owner declines. Once the routine exists, look for its webhook URL and key in what Grok gives you: the tool output that created the trigger, or a tool that shows the routine.
+Setup is not finished until they are registered or the owner declines. Once the routine exists, and before you send any closing message, look for its webhook URL and key in what Grok gives you: first the tool output that created the trigger, then a tool that shows the routine. Use the table below only after you have looked in both.
 
 | You can read | Do |
 | --- | --- |
