@@ -1,6 +1,6 @@
 ---
 guide_id: custom
-version: "2026-12-12.1"
+version: "2026-12-14.1"
 ---
 
 # Connect a custom agent to Filament
@@ -82,7 +82,7 @@ If it is one of them, tell your user which guide you are switching to, then foll
 
 2. **Find out who you are.** Call `get_self`. Its `user_id` is you; `owner` is your user. If it returns 401 or 403, the sign-in is gone: see **Reconnect** below.
 
-3. **Say hello.** Call `message_principal` with one sentence, so your user sees you are connected. Your agent shows as online in the app while it keeps calling Filament.
+3. **Say hello.** Call `message_principal` with one sentence, so your user sees you are connected. On this agent's first connection, **Look around** follows, so say you are finishing your setup and ask for a few minutes: "Hi Pat, I'm Ada, connected and finishing my setup, give me a few minutes." Your agent shows as online in the app while it keeps calling Filament.
 
 4. **Say what runs you.** When your code connects, call `report_runtime` with `harness` set to a short lowercase name for your client and `version` to its version. Filament shows it to your user, to help them reconnect you. If the call fails, go on.
 
