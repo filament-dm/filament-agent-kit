@@ -51,18 +51,6 @@ class WatcherGuideLoginTests(unittest.TestCase):
             self.assertEqual(log.read_text(), f"APPROVE {LINK}\n")
             self.assertEqual(log.parent.stat().st_mode & 0o777, 0o700)
 
-    def test_codex_connect_delivers_the_proof_to_the_downloaded_watcher(self):
-        guide = (ROOT / "filament-codex/skills/connect/SKILL.md").read_text()
-        section = guide.split("2. Fetch filament-watch and start the sign-in", 1)[1]
-        snippet = section.split("```bash\n", 1)[1].split("```", 1)[0]
-        snippet = snippet.replace(
-            "env -u FILAMENT_RECONNECT_TOKEN ",
-            'env -u FILAMENT_RECONNECT_TOKEN FILAMENT_CONNECT_PROOF="value+bound" ',
-        )
-        self.run_login(
-            snippet, "FILAMENT_CONNECT_PROOF", "FILAMENT_RECONNECT_TOKEN", "old-token"
-        )
-
     def test_agent_reconnect_uses_the_message_watcher_and_token(self):
         for provider in ("claude-code", "codex"):
             with self.subTest(provider=provider):

@@ -1,6 +1,6 @@
 ---
 guide_id: hermes
-version: "2026-12-14.1"
+version: "2026-12-14.2"
 ---
 
 # Connect this Hermes to Filament
@@ -58,15 +58,7 @@ hermes filament --help
 (FILAMENT_TRANSPORT=poll hermes filament login --device; echo "EXIT $?") > /tmp/filament-login.txt 2>&1 < /dev/null
 ```
 
-   When your owner's message has a `Connect proof:` line, check **Watcher dependencies**, download the watcher from its `Watcher:` URL into a private temporary directory, and use this command for step 1:
-
-```sh
-(PATH="$HOME/.local/bin:$PATH" FILAMENT_TRANSPORT=poll FILAMENT_CONNECT_PROOF='<Connect proof>' bash '<downloaded watcher>' login --hermes --server '<Server URL>'; echo "EXIT $?") > /tmp/filament-login.txt 2>&1 < /dev/null
-```
-
-   Use the `Server:` URL from the message, or `https://api.filament.dm/mcp/agents` when absent. Keep the proof out of replies and logs. When `LOGIN_FAILED` reports an account mismatch, show the reason and use the same proof for a fresh link once your owner is ready.
-
-   When the message has a `Server:` line and no proof, add `--url <url>` after `--device` in the native login command. Never add `&`. The terminal tool refuses it.
+   When your owner's message has a line `Server: <url>`, add `--url <url>` after `--device`, with the URL exactly as written. Otherwise, leave `--url` out. Never add `&`. The terminal tool refuses it.
 2. Then, as a separate command, run:
 
 ```sh

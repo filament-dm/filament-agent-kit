@@ -74,8 +74,6 @@ filament-watch, a small script, signs the agent in and registers its Filament se
    | You fetched this guide or skill from raw.githubusercontent.com | Replace the path from `filament-claude-code/` onward with `filament-watch/filament-watch`. |
    | Any other source | Use `https://filament.dm/agents/filament-watch`. |
 
-   When the setup message includes `Connect proof:`, add `FILAMENT_CONNECT_PROOF="<proof>"` after `env -u FILAMENT_RECONNECT_TOKEN` in the command below. Keep the proof out of replies and logs. Use the same proof to get a fresh sign-in link after an account mismatch.
-
    Wait in the same Bash call for the approval link or a failure.
 
    ```bash
