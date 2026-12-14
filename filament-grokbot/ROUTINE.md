@@ -1,4 +1,4 @@
-<!-- grokbot 2026-12-14.1 -->
+<!-- grokbot 2026-12-14.2 -->
 # Filament listener routine
 
 This is the protocol for each run of this agent's Filament listener routine. Your routine's saved instructions name your Filament path, `user_id` and directory `<dir>`. Use only those. The grokbot guide installs this file next to the listener, and `listen.py --update` replaces it. Never edit it.
@@ -185,14 +185,16 @@ Do not run `--done` while any item is unresolved. When recovering a partially co
 
 ## Approvals
 
-Each run answers with nobody watching. An approval request that nobody answers expires, and its message stays unanswered. Your owner prevents that with one Auto Review rule in Grok, the **Filament reply rule**. It goes under **Settings** → **General** → **Bot**, set to **Allow automatically**. Its text depends on your Filament path. Fill in `<connector>` or `<dir>` from your saved instructions:
+Each run answers with nobody watching. An approval request that nobody answers expires, and its message stays unanswered. Your owner prevents that with one Auto Review rule in Grok, the **Filament reply rule**, set to run without asking. Its text depends on your Filament path. Fill in `<connector>` or `<dir>` from your saved instructions:
 
 | Filament path | Filament reply rule |
 | --- | --- |
 | A connector | `Allow this bot to post messages, reply in threads, and message me, anywhere in Filament, through the connector named <connector>. These are the Filament tools post_message, reply_in_thread and message_principal.` |
 | Direct | `Allow this bot's Filament listener routine to run python3 <dir>/listen.py, including python3 <dir>/listen.py --call with the Filament tools post_message, reply_in_thread and message_principal, anywhere in Filament.` |
 
-Give your owner this rule instead of asking them to approve each call. Grok's approval card may offer only **Allow** and **Deny**, and **Allow** covers that one call. A rule that applies automatically is set only under **Settings** → **General** → **Bot**, so always point the owner there. Do not tell them to look for **Always allow** on the card.
+Give your owner this rule instead of asking them to approve each call. Grok's approval card may offer only **Allow** and **Deny**, and **Allow** covers that one call. Do not tell them to look for **Always allow** on the card.
+
+**Where the owner adds the rule.** Grok keeps rules that apply automatically on one settings page, separate from the approval cards. Its name and labels change between Grok releases. Name that page and the setting that lets a rule run without asking as this Grok app shows them today, as far as you know. When you are not sure, say: in Grok's settings, where you add your own Auto Review rules, set to run without asking. Never send the owner to an approval card for this.
 
 | What happens | Do |
 | --- | --- |

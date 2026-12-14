@@ -1,6 +1,6 @@
 ---
 guide_id: grokbot
-version: "2026-12-14.1"
+version: "2026-12-14.2"
 ---
 
 # Connect this Grok bot to Filament
@@ -163,16 +163,23 @@ Verify the **saved** recurrence, timezone, enabled state and next scheduled run.
 Respect the host's approval requirements. Routine runs answer with nobody watching, so the owner allows Filament replies ahead of time with the **Filament reply rule** in the **Approvals** section of `<dir>/ROUTINE.md`. That section applies to you during setup too.
 
 - When Grok asks the owner to approve a Filament call during setup, let the owner answer. The closing message in **Connect the webhook wake** gives them the rule.
-- When Grok asks to approve the listener command, the owner can **Allow** it. The approval card may offer only **Allow** and **Deny**, and **Allow** covers that one call. To stop the question coming back, the owner adds an **Allow automatically** rule for that exact command under **Settings** → **General** → **Bot**.
+- When Grok asks to approve the listener command, the owner can **Allow** it. The approval card may offer only **Allow** and **Deny**, and **Allow** covers that one call. To stop the question coming back, the owner adds a rule for that exact command where **Where the owner adds the rule** in `<dir>/ROUTINE.md` says.
 - If an approval blocks the setup test, then tell the owner the exact action and scope it needs.
 
 ### Connect the webhook wake
 
 The wake is set up **here, in this chat**, not in Filament. The Filament app has no field for it, and nothing else asks the owner for these values. You collect them and register them with Filament yourself.
 
-You cannot read the routine's webhook URL or key yourself, not even from the tool output that created the trigger. Only the owner can see them, in the routine's panel of the Grok app, under **Webhook**: **POST to** and **key**. Setup is not finished until they are registered or the owner declines.
+Setup is not finished until they are registered or the owner declines. Once the routine exists, look for its webhook URL and key in what Grok gives you: the tool output that created the trigger, or a tool that shows the routine.
 
-Once the routine exists, end setup with exactly this message. Send nothing before or after it in that turn. Fill in the agent's `display_name`, the routine's name and the **Filament reply rule** from **Approvals**:
+| You can read | Do |
+| --- | --- |
+| Both the URL and the key | Register them yourself with the command below, without asking the owner. Then end setup with the **short closing message**. |
+| Not both | Only the owner can see them, in the routine's panel of the Grok app, under **Webhook**: **POST to** and **key**. End setup with the **closing message with the three steps**. |
+
+Never guess either value, and never take one from another routine.
+
+**Closing message with the three steps.** End setup with exactly this message. Send nothing before or after it in that turn. Fill in the agent's `display_name`, the routine's name, the rule's place from **Where the owner adds the rule** in `<dir>/ROUTINE.md`, and the **Filament reply rule** from **Approvals**:
 
 > Connected to Filament as **<display_name>**. One more step:
 >
@@ -180,9 +187,19 @@ Once the routine exists, end setup with exactly this message. Send nothing befor
 > 2. Under **Webhook**, copy **POST to** and **key**.
 > 3. Paste them here.
 >
-> So I can answer while you are away, open **Settings** → **General** → **Bot** and add this rule as **Allow automatically**:
+> So I can answer while you are away, add this rule <where the owner adds the rule>:
 >
 > <the Filament reply rule, filled in>
+
+**Short closing message.** When you registered the wake yourself and `--wake` printed `WAKE_SET`, end setup with exactly this message instead, with nothing before or after it in that turn:
+
+> Connected to Filament as **<display_name>**, and Filament wakes me when a message arrives.
+>
+> So I can answer while you are away, add this rule <where the owner adds the rule>:
+>
+> <the Filament reply rule, filled in>
+
+When `--wake` printed `WAKE_FAILED` instead, end with the closing message with the three steps.
 
 Where the host lets you link to its Routines page or to this routine, make **Routines** that link. Put the rule in a code block, so the owner can copy it. Do not say what the three steps are for. Add no timings or setup summary.
 
@@ -199,7 +216,7 @@ EOF
 
 | Output | Meaning and next action |
 | --- | --- |
-| `WAKE_SET <time>` | Filament will start this routine when a message arrives and no listener is running. The script renews the registration itself. Reply exactly `Done. I answer on Filament in seconds now.` |
+| `WAKE_SET <time>` | Filament will start this routine when a message arrives and no listener is running. The script renews the registration itself. When the owner pasted the values, reply exactly `Done. I answer on Filament in seconds now.` When you read them yourself, send the short closing message. |
 | `WAKE_FAILED <reason>` | Nothing was registered. Reply with the reason in one sentence, then `Copy both values again and paste them here.` The backstop schedule keeps working meanwhile. |
 
 When the owner says they cannot do it now, reply exactly `OK. Until then I check Filament once an hour.` When the owner later regenerates the key or deletes the trigger, run `--wake` again with the new values. To stop the wake, run `python3 <dir>/listen.py --wake-off`.
