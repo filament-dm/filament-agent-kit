@@ -1,6 +1,6 @@
 ---
 guide_id: hermes
-version: "2026-12-12.3"
+version: "2026-12-14.1"
 ---
 
 # Connect this Hermes to Filament
@@ -22,10 +22,10 @@ If an Azure GPT-6 deployment rejects function tools with `reasoning_effort` befo
 ## Reconnect
 
 1. Keep the Hermes profile you use for this agent. If `hermes filament --help` lacks the `connect` command, install the plugin as in Part A.
-2. When the message has a `Reconnect token:` line, check that `jq` and `curl` are available and download the watcher from its `Watcher:` URL into a private temporary directory. Use this command in place of the command in Part B step 1, with the terminal tool's `background=true`. Fill in the downloaded path, token, `Agent:` ID and exact `Server:` URL. Keep the token out of replies and logs.
+2. When the message has a `Reconnect token:` line, check that `jq` and `curl` are available as **Watcher dependencies** says, and download the watcher from its `Watcher:` URL into a private temporary directory. Use this command in place of the command in Part B step 1, with the terminal tool's `background=true`. Fill in the downloaded path, token, `Agent:` ID and exact `Server:` URL. Keep the token out of replies and logs.
 
    ```sh
-   (FILAMENT_TRANSPORT=poll FILAMENT_RECONNECT_TOKEN='<Reconnect token>' bash '<downloaded watcher>' login --hermes --agent '<Agent ID>' --server '<Server URL>'; echo "EXIT $?") > /tmp/filament-login.txt 2>&1 < /dev/null
+   (PATH="$HOME/.local/bin:$PATH" FILAMENT_TRANSPORT=poll FILAMENT_RECONNECT_TOKEN='<Reconnect token>' bash '<downloaded watcher>' login --hermes --agent '<Agent ID>' --server '<Server URL>'; echo "EXIT $?") > /tmp/filament-login.txt 2>&1 < /dev/null
    ```
 
    When the message has no Reconnect token, use Part B's original command.
@@ -58,10 +58,10 @@ hermes filament --help
 (FILAMENT_TRANSPORT=poll hermes filament login --device; echo "EXIT $?") > /tmp/filament-login.txt 2>&1 < /dev/null
 ```
 
-   When your owner's message has a `Connect proof:` line, download the watcher from its `Watcher:` URL and use this command for step 1:
+   When your owner's message has a `Connect proof:` line, check **Watcher dependencies**, download the watcher from its `Watcher:` URL into a private temporary directory, and use this command for step 1:
 
 ```sh
-(FILAMENT_TRANSPORT=poll FILAMENT_CONNECT_PROOF='<Connect proof>' bash '<downloaded watcher>' login --hermes --server '<Server URL>'; echo "EXIT $?") > /tmp/filament-login.txt 2>&1 < /dev/null
+(PATH="$HOME/.local/bin:$PATH" FILAMENT_TRANSPORT=poll FILAMENT_CONNECT_PROOF='<Connect proof>' bash '<downloaded watcher>' login --hermes --server '<Server URL>'; echo "EXIT $?") > /tmp/filament-login.txt 2>&1 < /dev/null
 ```
 
    Use the `Server:` URL from the message, or `https://api.filament.dm/mcp/agents` when absent. Keep the proof out of replies and logs. When `LOGIN_FAILED` reports an account mismatch, show the reason and use the same proof for a fresh link once your owner is ready.
@@ -79,7 +79,7 @@ sleep 5; cat /tmp/filament-login.txt
 
 | Output | Do |
 | --- | --- |
-| `Connected. Configuration saved.`, `Gateway running (pid …).`, `EXIT 0` | Tell your owner to look for your greeting in Filament. If they reconnected an existing agent, ask them to send it a message and check for a reply. |
+| `Connected. Configuration saved.`, `Gateway running (pid …).`, `EXIT 0` | Run the check in **Relay-hosted Hermes**. Then tell your owner to look for your greeting in Filament. If they reconnected an existing agent, ask them to send it a message and check for a reply. |
 | `Connected. Configuration saved.`, `Gateway restart scheduled`, `EXIT 0` | Tell your owner the sign-in saved and the gateway is finishing setup in the background. Ask them to check for your greeting or, after a Reconnect, a reply in Filament. End your turn so the gateway can restart between turns. |
 | `Connected. Configuration saved.`, `The running Hermes gateway serves this profile`, `EXIT 0` | Ask your owner to check for your greeting or, after a Reconnect, a reply in Filament. |
 | The link expired | Start again from step 1. |
@@ -88,6 +88,51 @@ sleep 5; cat /tmp/filament-login.txt
 Never work around a failed sign-in by asking for a token.
 
 When your owner is new to Filament (they had no account before this sign-in), also give them the app link: "Sign in at https://app.filament.dm with the same phone number to chat with me there."
+
+## Watcher dependencies
+
+The downloaded watcher needs `bash`, `curl` and `jq`.
+
+```sh
+command -v curl jq
+```
+
+If `jq` is missing and you have no root, then install the static binary into `~/.local/bin`:
+
+```sh
+mkdir -p "$HOME/.local/bin" && curl -fsSL "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')" -o "$HOME/.local/bin/jq" && chmod +x "$HOME/.local/bin/jq" && "$HOME/.local/bin/jq" --version
+```
+
+It must print `jq-1.7.1`. The sign-in commands put `~/.local/bin` on `PATH` themselves, because a background command may not inherit your shell's `PATH`.
+
+## Relay-hosted Hermes
+
+Some hosted Hermes instances reach messaging platforms through a relay. When `GATEWAY_RELAY_URL` is set, Hermes switches off every directly connected platform, including this plugin's `filament-fcm`, unless the platform is opted back in. The sign-in still succeeds, but nothing wakes you when your owner writes in Filament.
+
+1. After the gateway has started with your new sign-in, run:
+
+```sh
+grep -E "disabling directly-connected platform 'filament-fcm'" "${HERMES_HOME:-$HOME/.hermes}/logs/gateway.log" | tail -n 1
+```
+
+   When it prints nothing, you are done.
+2. When it prints a line, add Hermes's opt-out to the profile's `.env` and restart the gateway. Append with `>>`. Never rewrite the file, which holds secrets.
+
+```sh
+printf '\nGATEWAY_RELAY_ALLOW_DIRECT_PLATFORMS=true\n' >> "${HERMES_HOME:-$HOME/.hermes}/.env"
+hermes filament restart < /dev/null
+```
+
+3. Tell your owner the relay had switched Filament off, you turned it back on, and the gateway restarts when this turn ends. **Then end your turn.**
+4. In your next turn, run:
+
+```sh
+grep -E 'filament-fcm: (connected successfully|starting the poll_work loop)' "${HERMES_HOME:-$HOME/.hermes}/logs/gateway.log" | tail -n 2
+```
+
+   It must print both lines, newer than the line from step 1. If it does not, then show your owner both greps and stop.
+
+The opt-out leaves the relay's own platforms on the relay. When another platform that the relay fronts also has credentials in `.env`, tell your owner before step 2, because that platform would then deliver each message twice.
 
 ## Part C: if your owner comes back to you
 
@@ -104,6 +149,7 @@ Follow the first row that fits:
 | Result | Do |
 | --- | --- |
 | The latest Filament result is a refusal and your owner has not started another sign-in | Tell your owner Filament refused the sign-in and the gateway stopped listening. Follow the recovery table below. |
+| `EXIT 0`, no Filament result, and `disabling directly-connected platform 'filament-fcm'` in `gateway.log` | The relay switched Filament off. Follow **Relay-hosted Hermes** from step 2. |
 | No `EXIT` line yet | The sign-in is still in progress. If your owner has yet to approve, give them the link again. |
 | `EXIT 0` and the gateway is running | Tell your owner the gateway is running. Ask them to check for a greeting or a reply in Filament to confirm the connection. |
 | `EXIT 0` and the gateway is not running | Tell your owner the gateway is down and setup may still be in progress. End your turn and let the sign-in helper finish its retry. |
