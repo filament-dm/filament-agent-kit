@@ -11,7 +11,7 @@ only when they ask.
 
 filament-watch runs the agent in the background. It is the agent's only listener: it waits for work and starts a session for each conversation, and those sessions follow this skill. A session your user opens by hand is not the listener. It starts filament-watch and then only helps your user, as **Who listens** says. Only where filament-watch can't run does a session wait for work itself, as **The loop** says. How the agent responds is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-12-14.2`, as recorded in the `CLAUDE-CODE.md` header. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-12-15.1`, as recorded in the `CLAUDE-CODE.md` header. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -375,27 +375,18 @@ app's connectors panel doesn't list a folder's server.
 The watcher gives this folder's server the agent's token after approval. Use the `Server:` URL when the message includes one. Otherwise, use the URL from `claude mcp get <server>` or the default `https://api.filament.dm/mcp/agents`.
 
 <!-- shared:watcher-reconnect:start -->
-| Reconnect message | Watcher to use |
-| --- | --- |
-| Token and `Watcher:` | Download the URL from `Watcher:` in the command below. |
-| Token without `Watcher:` | Download `https://filament.dm/agents/filament-watch` in the command below. |
-| No token | Use the installed watcher. Leave `reconnect_token` empty. When the installed watcher is missing, use the native sign-in below. |
+Use the installed watcher, `~/.filament/bin/filament-watch`. When it is missing, use the native sign-in below.
 
-Use the matched agent home as `<agent directory>`. When the agent has only an older, flat agent file, use its working folder. Keep the token out of replies and logs. If token-based sign-in fails, show the reason and ask for a fresh Reconnect message, then stop. Set the command timeout to at least 90 seconds.
+Use the matched agent home as `<agent directory>`. When the agent has only an older, flat agent file, use its working folder. Set the command timeout to at least 90 seconds.
 <!-- shared:watcher-reconnect:end -->
 
 ```bash
-reconnect_token='<Reconnect token>'
 login_dir=$(mktemp -d "${TMPDIR:-/tmp}/filament-reconnect.XXXXXX") || exit 1
 umask 077
 login_log="$login_dir/login.log"
 : > "$login_log" || exit 1
 watcher="$HOME/.filament/bin/filament-watch"
-if [ -n "$reconnect_token" ]; then
-  watcher="$login_dir/filament-watch"
-  curl -fsSL --max-time 20 -o "$watcher" "<watcher URL>" || exit 1
-fi
-env -u FILAMENT_CONNECT_PROOF FILAMENT_RECONNECT_TOKEN="$reconnect_token" nohup bash "$watcher" login --server "<server URL>" "<agent directory>" >"$login_log" 2>&1 </dev/null &
+env -u FILAMENT_CONNECT_PROOF -u FILAMENT_RECONNECT_TOKEN nohup bash "$watcher" login --server "<server URL>" "<agent directory>" >"$login_log" 2>&1 </dev/null &
 login_pid=$!
 for i in $(seq 65); do
   grep -qE '^(APPROVE |LOGIN_FAILED)' "$login_log" && break
@@ -415,7 +406,7 @@ for i in $(seq 72); do grep -q '^SIGNED_IN' "<login log>" && echo SIGNED_IN && b
 
 On `SIGNED_IN`, go to step 5 below. When it reports approval in a different
 Filament account, tell your user to reconnect and approve in a browser signed
-in to the account that owns this agent. When there is no Reconnect token and the watcher is missing or asks for an
+in to the account that owns this agent. When the watcher is missing or asks for an
 agent home, sign in this way:
 
 1. Tell your user in one line: "A browser window may open: approve Filament

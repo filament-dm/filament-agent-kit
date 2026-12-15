@@ -1,6 +1,6 @@
 ---
 guide_id: openclaw
-version: "2026-12-14.1"
+version: "2026-12-15.1"
 ---
 
 # Connect this OpenClaw to Filament
@@ -43,13 +43,6 @@ The install enables the plugin by itself. The second command turns it on only wh
 Before OpenClaw 2026.9.5, installing plugin code requires a gateway restart. On those versions, let OpenClaw's scheduled restart finish before **Part B**. If it does not restart automatically, then tell your owner to restart the gateway, and resume at **Part B** once it is running. OpenClaw 2026.9.5 and newer can apply this plugin without restarting the gateway.
 
 ## Part B: sign in (your owner approves)
-
-When your owner's message has a `Reconnect token:` line, first run `openclaw filament login --help < /dev/null`.
-
-| Help output | Do |
-| --- | --- |
-| Names `FILAMENT_RECONNECT_TOKEN` | Use the native login below, with `FILAMENT_RECONNECT_TOKEN='<Reconnect token>'` set before `openclaw filament login` for that one command. Keep the value out of replies. |
-| Does not name it | Run **Part A** again to update the plugin, then check the help once more. |
 
 1. Run the sign-in yourself in the current chat with the shell tool `exec`, from your workspace, so it connects you and not another agent on this gateway. The `openclaw` setup tool cannot run this plugin command. If you already asked that tool to sign in and it says it could not run the command, run it with `exec` now. When your owner's message has a line `Server: <url>`, the sign-in goes to that Filament server. Run this, with that URL exactly as written:
 
