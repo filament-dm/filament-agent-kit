@@ -296,27 +296,18 @@ Run `codex mcp list`.
 The watcher puts the agent's token in `<server>`'s entry in `~/.codex/config.toml` after approval. Use the `Server:` URL when the message includes one. Otherwise, use the URL from `codex mcp get <server>` or the default `https://api.filament.dm/mcp/agents`.
 
 <!-- shared:watcher-reconnect:start -->
-| Reconnect message | Watcher to use |
-| --- | --- |
-| Token and `Watcher:` | Download the URL from `Watcher:` in the command below. |
-| Token without `Watcher:` | Download `https://filament.dm/agents/filament-watch` in the command below. |
-| No token | Use the installed watcher. Leave `reconnect_token` empty. When the installed watcher is missing, use the native sign-in below. |
+Use the installed watcher, `~/.filament/bin/filament-watch`. When it is missing, use the native sign-in below.
 
-Use the matched agent home as `<agent directory>`. When the agent has only an older, flat agent file, use its working folder. Keep the token out of replies and logs. If token-based sign-in fails, show the reason and ask for a fresh Reconnect message, then stop. Set the command timeout to at least 90 seconds.
+Use the matched agent home as `<agent directory>`. When the agent has only an older, flat agent file, use its working folder. Set the command timeout to at least 90 seconds.
 <!-- shared:watcher-reconnect:end -->
 
 ```bash
-reconnect_token='<Reconnect token>'
 login_dir=$(mktemp -d "${TMPDIR:-/tmp}/filament-reconnect.XXXXXX") || exit 1
 umask 077
 login_log="$login_dir/login.log"
 : > "$login_log" || exit 1
 watcher="$HOME/.filament/bin/filament-watch"
-if [ -n "$reconnect_token" ]; then
-  watcher="$login_dir/filament-watch"
-  curl -fsSL --max-time 20 -o "$watcher" "<watcher URL>" || exit 1
-fi
-env -u FILAMENT_CONNECT_PROOF FILAMENT_RECONNECT_TOKEN="$reconnect_token" perl -MPOSIX -e 'setsid(); exec @ARGV' bash "$watcher" login --server "<server URL>" "<agent directory>" >"$login_log" 2>&1 </dev/null &
+env -u FILAMENT_CONNECT_PROOF -u FILAMENT_RECONNECT_TOKEN perl -MPOSIX -e 'setsid(); exec @ARGV' bash "$watcher" login --server "<server URL>" "<agent directory>" >"$login_log" 2>&1 </dev/null &
 login_pid=$!
 for i in $(seq 65); do
   grep -qE '^(APPROVE |LOGIN_FAILED)' "$login_log" && break
@@ -336,7 +327,7 @@ for i in $(seq 72); do grep -q '^SIGNED_IN' "<login log>" && echo SIGNED_IN && b
 
 On `SIGNED_IN`, tell them to start a new chat here, as below. When it
 reports approval in a different Filament account, tell your user to
-reconnect and approve in a browser signed in to the account that owns this agent. When there is no Reconnect token and the watcher is missing or asks
+reconnect and approve in a browser signed in to the account that owns this agent. When the watcher is missing or asks
 for an agent home, sign in this way.
 
 Sign in again yourself, in the background so its listener outlives your

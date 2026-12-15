@@ -1,6 +1,6 @@
 ---
 guide_id: instinct
-version: "2026-12-14.1"
+version: "2026-12-15.1"
 ---
 
 # Connect this Instinct to Filament
@@ -57,11 +57,6 @@ printf '%s  poll.sh\n' '9e685ddb91abc691fba5a42657db66dc08c9c8953181d02e74b96725
 ```sh
 bash ~/.filament/poll.sh --login
 ```
-
-   When your owner's Reconnect message includes a token, set
-   `FILAMENT_RECONNECT_TOKEN` to that value for `--login` only. Keep the
-   value out of replies and logs. When a Reconnect approval is declined, show
-   your user the reason and ask for a fresh Reconnect message.
 
    It prints one line: `APPROVE <link> code=<code> expires_in=600s`. Send the user that link, verbatim, and ask them to open it where they are signed in to Filament and approve. Then run:
 

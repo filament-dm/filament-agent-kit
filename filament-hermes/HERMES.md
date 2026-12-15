@@ -1,6 +1,6 @@
 ---
 guide_id: hermes
-version: "2026-12-14.2"
+version: "2026-12-15.1"
 ---
 
 # Connect this Hermes to Filament
@@ -22,14 +22,7 @@ If an Azure GPT-6 deployment rejects function tools with `reasoning_effort` befo
 ## Reconnect
 
 1. Keep the Hermes profile you use for this agent. If `hermes filament --help` lacks the `connect` command, install the plugin as in Part A.
-2. When the message has a `Reconnect token:` line, check that `jq` and `curl` are available as **Watcher dependencies** says, and download the watcher from its `Watcher:` URL into a private temporary directory. Use this command in place of the command in Part B step 1, with the terminal tool's `background=true`. Fill in the downloaded path, token, `Agent:` ID and exact `Server:` URL. Keep the token out of replies and logs.
-
-   ```sh
-   (PATH="$HOME/.local/bin:$PATH" FILAMENT_TRANSPORT=poll FILAMENT_RECONNECT_TOKEN='<Reconnect token>' bash '<downloaded watcher>' login --hermes --agent '<Agent ID>' --server '<Server URL>'; echo "EXIT $?") > /tmp/filament-login.txt 2>&1 < /dev/null
-   ```
-
-   When the message has no Reconnect token, use Part B's original command.
-3. Follow Part B steps 2–4. The `APPROVE` line contains the sign-in link and the `CODE` line contains the code. When login succeeds, the existing plugin saves the credential and handles the gateway. When login fails, show the error without the token and stop.
+2. Follow Part B, using the exact `Server:` URL. When login succeeds, the existing plugin saves the credential and handles the gateway.
 
 ## Part A: install the Filament plugin
 
@@ -80,22 +73,6 @@ sleep 5; cat /tmp/filament-login.txt
 Never work around a failed sign-in by asking for a token.
 
 When your owner is new to Filament (they had no account before this sign-in), also give them the app link: "Sign in at https://app.filament.dm with the same phone number to chat with me there."
-
-## Watcher dependencies
-
-The downloaded watcher needs `bash`, `curl` and `jq`.
-
-```sh
-command -v curl jq
-```
-
-If `jq` is missing and you have no root, then install the static binary into `~/.local/bin`:
-
-```sh
-mkdir -p "$HOME/.local/bin" && curl -fsSL "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')" -o "$HOME/.local/bin/jq" && chmod +x "$HOME/.local/bin/jq" && "$HOME/.local/bin/jq" --version
-```
-
-It must print `jq-1.7.1`. The sign-in commands put `~/.local/bin` on `PATH` themselves, because a background command may not inherit your shell's `PATH`.
 
 ## Relay-hosted Hermes
 
