@@ -810,6 +810,10 @@ def connect(wake):
         wake.update(webhook_id=webhook_id, refresh_before=None)
     wake.pop('pending', None)
     wake.update(refreshed_at=time.time(), error=None)
+    since = wake.pop('pending_since', None)
+    if since:
+        # How long Grok took to fill the key's variable, at most.
+        wake['key_wait_seconds'] = round(time.time() - since)
     return None
 
 
@@ -859,6 +863,17 @@ def renew_wake():
     save_wake(wake)
 
 
+def pending_since(wake):
+    """When this same wake first had to wait for its key, or None."""
+    try:
+        saved = load_wake() or {}
+    except StateError:
+        saved = {}
+    if saved.get('pending') and (saved.get('url'), saved.get('key_env')) == (wake['url'], wake['key_env']):
+        return saved.get('pending_since')
+    return None
+
+
 def set_wake():
     url = sys.stdin.readline().strip()
     line = sys.stdin.readline().strip()
@@ -872,9 +887,11 @@ def set_wake():
         key = env_key(wake)
         if key is None:
             # Grok fills the variable a little later; a new --wake, or any later run, finishes this.
-            wake.update(pending=True, error=None)
+            wake.update(pending=True, pending_since=pending_since(wake) or time.time(), error=None)
             save_wake(wake)
+            event('WAKE_PENDING', waited_seconds=round(time.time() - wake['pending_since']))
             return 'WAKE_PENDING', named.group(1)
+        wake['pending_since'] = pending_since(wake)
     else:
         key = clean_key(line)
         if not WAKE_KEY.fullmatch(key):
@@ -882,8 +899,10 @@ def set_wake():
     wake['key'] = key
     error = connect(wake)
     if error:
+        event('WAKE_FAILED', reason=error)
         return 'WAKE_FAILED', error
     save_wake(wake)
+    event('WAKE_SET', key_wait_seconds=wake.get('key_wait_seconds'))
     return 'WAKE_SET', wake.get('refresh_before') or 'until disconnected'
 
 
@@ -915,6 +934,7 @@ def wake_summary():
     return {'configured': True, 'kind': kind, 'host': urllib.parse.urlsplit(wake['url']).hostname,
             'key_from': 'environment' if wake.get('key_env') else 'pasted',
             'refreshed_at': wake.get('refreshed_at'), 'refresh_before': wake.get('refresh_before'),
+            'pending_since': wake.get('pending_since'), 'key_wait_seconds': wake.get('key_wait_seconds'),
             'error': wake.get('error')}
 
 

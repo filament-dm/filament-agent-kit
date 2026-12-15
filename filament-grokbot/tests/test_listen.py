@@ -723,9 +723,28 @@ class ListenTest(ListenerCase):
     def test_wake_again_finishes_a_pending_wake_once_the_variable_is_filled(self):
         stdin = WAKE_URL + '\nenv:ROUTINE_SECRET\n'
         self.assertEqual(self.run_script('--wake', stdin=stdin)[0], 'WAKE_PENDING')
+        # The wait counts from the first attempt, however many follow.
+        wake = json.loads((self.state / 'wake.json').read_text())
+        wake['pending_since'] -= 300
+        (self.state / 'wake.json').write_text(json.dumps(wake))
+        self.assertEqual(self.run_script('--wake', stdin=stdin)[0], 'WAKE_PENDING')
         output = self.run_script('--wake', stdin=stdin, env=dict(self.env, ROUTINE_SECRET=WAKE_KEY))
         self.assertEqual(output, ['WAKE_SET', 'until disconnected'])
         self.assertNotIn('pending', json.loads((self.state / 'wake.json').read_text()))
+        status = json.loads('\n'.join(self.run_script('--status')))['wake']
+        self.assertAlmostEqual(status['key_wait_seconds'], 300, delta=20)
+        self.assertIsNone(status['pending_since'])
+        log = (self.state / 'listen.jsonl').read_text()
+        self.assertEqual((log.count('"WAKE_PENDING"'), log.count('"WAKE_SET"')), (2, 1))
+        self.assertNotIn(WAKE_KEY, log)
+        self.assertNotIn('routine-1', log)
+
+    def test_short_check_hands_over_a_message_sent_during_setup_and_ends(self):
+        self.wake()
+        self.fake.queue = [{'work': [item('early')]}]
+        output = self.run_script('--check', '1')
+        self.assertEqual(output[0], 'WORK 1')
+        self.assertEqual(self.run_script('--done', self.body(output)['batch_id'], '--follow', '1'), ['END'])
 
     def test_wake_waits_for_a_run_that_has_the_key_in_its_environment(self):
         output = self.run_script('--wake', stdin=WAKE_URL + '\nenv:ROUTINE_SECRET\n')
