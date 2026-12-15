@@ -194,7 +194,7 @@ Each run answers with nobody watching. An approval request that nobody answers e
 
 Give your owner this rule instead of asking them to approve each call. Grok's approval card may offer only **Allow** and **Deny**, and **Allow** covers that one call. Do not tell them to look for **Always allow** on the card.
 
-**Where the owner adds the rule.** Grok keeps rules that apply automatically on one settings page, separate from the approval cards. Its name and labels change between Grok releases. On 2026-12-14 it was **Settings** → **Permissions** → **Never ask**, and earlier Grok apps called it **Custom rules**, set to **Allow automatically**. Name that page and setting as this Grok app shows them today, as far as you know. When you are not sure, say: in Grok's settings, where you add your own Auto Review rules, set to run without asking. Never send the owner to an approval card for this.
+**Where the owner adds the rule.** Grok keeps rules that apply automatically on one settings page, separate from the approval cards. Its name and labels change between Grok releases. Say **Settings** → **Permissions** → **Never ask** (its name since 2026-12-14), unless this Grok app shows it differently. Do not use the older names **Custom rules** and **Allow automatically**. When you are not sure, say: in Grok's settings, where you add your own Auto Review rules, set to run without asking. Never send the owner to an approval card for this.
 
 | What happens | Do |
 | --- | --- |
@@ -214,7 +214,7 @@ Use the Filament tools available in this execution, through your Filament path: 
 Two things stay off limits, and both are about **discovery**, not capability:
 
 - Do not use any tool to go looking for work. The listener is the only thing that tells you a message exists.
-- Do not set up anything that runs a separate poller: no routine, schedule, cron job, timer, webhook, push token or listener. The listener and this routine, with its two triggers, are the exception.
+- Do not set up anything that runs a separate poller: no routine, schedule, cron job, timer, webhook, push token or listener. The listener and this routine, with its triggers, are the exception.
 
 Filament can still give you timed wakes. When your owner asks for something at set times ("every hour", "remind me at 3pm", "weekdays at 9"), call the Filament tool `schedule_wake`. At each time Filament sends the prompt you gave it as work in your backchannel, and the listener delivers it like any other item, with a `reply_with` naming where the result goes. Write the prompt to stand alone, pass the owner's message `event_id` as `requested_in`, and confirm in one line with when it first fires: Filament does not tell them. `list_scheduled_wakes` shows yours and `cancel_scheduled_wake` stops one.
 
@@ -238,7 +238,7 @@ A listener run may have fewer tools than the agent's main Grok session. Phone ca
 
 - A message with a `media` list has an attachment you cannot open. You see its name, type and size, not its content. When it matters, say so plainly. Never describe what it shows.
 - The listener is the **only** way you learn about a message. Never call `poll_work` through the MCP server.
-- Do not create a routine, a schedule, a cron job or a timer. This routine and its two triggers are the exception. For timed requests, use Filament's `schedule_wake`.
+- Do not create a routine, a schedule, a cron job or a timer. This routine and its triggers are the exception. For timed requests, use Filament's `schedule_wake`.
 - Do not use `list_mentions` or `get_recent_messages` to check for work.
 - Do not register a push token or any webhook. This routine's own trigger, registered through `listen.py --wake`, is the exception. Do not run any other listener.
 - If you are blocked, then preserve unresolved work.

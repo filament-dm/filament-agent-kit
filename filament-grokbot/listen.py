@@ -45,6 +45,7 @@ WAKE_HOSTS = ('api2.cursor.sh',)
 WAKE_KEY = re.compile(r'[A-Za-z0-9._~+/=-]{1,512}')
 # Filament grants a subscription for up to a week; renew well before that.
 WAKE_REFRESH_AFTER = int(os.environ.get('FM_WAKE_REFRESH_AFTER', '86400'))
+UNSUPPORTED = 'unsupported'
 BACKOFF_CAP = 600
 LOG_LIMIT = 512 * 1024
 # A fresh run sees no earlier turns, so each work item carries the last few.
@@ -722,15 +723,25 @@ def load_wake():
         return None
     try:
         wake = json.loads(raw)
-        if isinstance(wake, dict) and isinstance(wake.get('url'), str) and isinstance(wake.get('key'), str):
-            return wake
+        if isinstance(wake, dict) and isinstance(wake.get('url'), str):
+            if isinstance(wake.get('key'), str):
+                return wake
+            # Registered once a run sees the key in its environment.
+            if wake.get('pending') and isinstance(wake.get('key_env'), str):
+                return wake
     except ValueError:
         pass
     raise StateError('invalid wake.json; run --wake again')
 
 
+def save_wake(wake):
+    write('wake.json', json.dumps(wake, separators=(',', ':')))
+
+
 def subscribe(wake):
-    """Register or renew Filament's wake; returns (refresh_before, error)."""
+    """Older servers: an MCP Events subscription that lapses unless renewed.
+
+    Returns (refresh_before, error)."""
     params = {'name': 'work.available', 'arguments': {}, 'ttlMs': None,
               'delivery': {'mode': 'webhook', 'url': wake['url'], 'bearer': wake['key'],
                            # Every POST starts a run; the run takes its work from poll_work.
@@ -751,41 +762,128 @@ def subscribe(wake):
     return result['refreshBefore'], None
 
 
+def register(wake):
+    """A webhook that lasts until it is deleted or this connection is revoked.
+
+    Registering the same URL again updates it, so this also renews, re-keys
+    and moves an older events subscription over. Returns (webhook_id, error);
+    the error is UNSUPPORTED when the server has no such tool."""
+    args = {'url': wake['url'], 'bearer': wake['key'], 'payload': 'nudge'}
+    try:
+        reply = rpc('tools/call', {'name': 'register_wake_webhook', 'arguments': args}, 30)
+    except (AuthFailed, Transient) as exc:
+        return None, str(exc)
+    if not isinstance(reply, dict):
+        return None, 'invalid response body'
+    error = reply.get('error')
+    if isinstance(error, dict):
+        message = str(error.get('message') or 'refused')
+        return None, UNSUPPORTED if message.startswith('Unknown tool') else message
+    result = reply.get('result')
+    if not isinstance(result, dict):
+        return None, 'invalid response body'
+    content = result.get('content') if isinstance(result.get('content'), list) else []
+    text = '\n'.join(part.get('text', '') for part in content if isinstance(part, dict) and part.get('type') == 'text')
+    if result.get('isError'):
+        return None, text or 'refused'
+    try:
+        webhook_id = json.loads(text)['webhook_id']
+    except (ValueError, KeyError, TypeError):
+        return None, 'invalid response body'
+    if not isinstance(webhook_id, str):
+        return None, 'invalid response body'
+    return webhook_id, None
+
+
+def connect(wake):
+    """Register the wake, falling back to an events subscription; updates wake."""
+    webhook_id, error = register(wake)
+    if error == UNSUPPORTED:
+        wake.pop('webhook_id', None)
+        refresh_before, error = subscribe(wake)
+        if error:
+            return error
+        wake['refresh_before'] = refresh_before
+    elif error:
+        return error
+    else:
+        wake.update(webhook_id=webhook_id, refresh_before=None)
+    wake.pop('pending', None)
+    wake.update(refreshed_at=time.time(), error=None)
+    return None
+
+
+def env_key(wake):
+    """The key in the environment variable the wake names, or None."""
+    name = wake.get('key_env')
+    if not name:
+        return None
+    key = clean_key(os.environ.get(name, ''))
+    return key if WAKE_KEY.fullmatch(key) else None
+
+
+def clean_key(key):
+    # The routine panel also offers the key as a header value.
+    return re.sub(r'^(?:Authorization:\s*)?Bearer\s+', '', key.strip(), flags=re.I)
+
+
 def renew_wake():
-    """Best effort: a failed renewal leaves the backstop schedule working."""
+    """Best effort, once a day: renews, finishes a pending wake, takes a
+    rotated key, and moves an older events subscription to a lasting webhook."""
     try:
         wake = load_wake()
     except StateError as exc:
         event('WAKE_RENEW_FAILED', reason=str(exc))
         return
-    if wake is None or time.time() - (wake.get('refreshed_at') or 0) < WAKE_REFRESH_AFTER:
+    if wake is None:
         return
-    refresh_before, error = subscribe(wake)
+    key = env_key(wake)
+    if wake.get('pending'):
+        if key is None:
+            return
+        wake['key'] = key
+    elif key is not None and key != wake['key']:
+        wake['key'] = key
+    elif time.time() - (wake.get('refreshed_at') or 0) < WAKE_REFRESH_AFTER:
+        # An events subscription moves to a lasting webhook on the first run
+        # that can; one on a server without that tool waits for its renewal.
+        if wake.get('webhook_id') or wake.get('tried_at'):
+            return
+    error = connect(wake)
     if error:
         wake['error'] = error
         event('WAKE_RENEW_FAILED', reason=error)
-    else:
-        wake.update(refreshed_at=time.time(), refresh_before=refresh_before, error=None)
-    write('wake.json', json.dumps(wake, separators=(',', ':')))
+    elif not wake.get('webhook_id'):
+        wake['tried_at'] = time.time()
+    save_wake(wake)
 
 
 def set_wake():
     url = sys.stdin.readline().strip()
-    key = sys.stdin.readline().strip()
-    # The routine panel also offers the key as a header value.
-    key = re.sub(r'^(?:Authorization:\s*)?Bearer\s+', '', key, flags=re.I)
+    line = sys.stdin.readline().strip()
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != 'https' or parts.hostname not in WAKE_HOSTS or not parts.path.strip('/'):
         return 'WAKE_FAILED', 'the URL must be the routine webhook URL on ' + ', '.join(WAKE_HOSTS)
-    if not WAKE_KEY.fullmatch(key):
-        return 'WAKE_FAILED', 'the key must be the routine webhook key'
-    wake = {'url': url, 'key': key}
-    refresh_before, error = subscribe(wake)
+    named = re.fullmatch(r'env:([A-Za-z_][A-Za-z0-9_]{0,127})', line)
+    wake = {'url': url}
+    if named:
+        wake['key_env'] = named.group(1)
+        key = env_key(wake)
+        if key is None:
+            # A routine run starts with the secret in its environment and finishes this.
+            wake.update(pending=True, error=None)
+            save_wake(wake)
+            return 'WAKE_PENDING', named.group(1)
+    else:
+        key = clean_key(line)
+        if not WAKE_KEY.fullmatch(key):
+            return 'WAKE_FAILED', 'the key must be the routine webhook key'
+    wake['key'] = key
+    error = connect(wake)
     if error:
         return 'WAKE_FAILED', error
-    wake.update(refreshed_at=time.time(), refresh_before=refresh_before, error=None)
-    write('wake.json', json.dumps(wake, separators=(',', ':')))
-    return 'WAKE_SET', refresh_before
+    save_wake(wake)
+    return 'WAKE_SET', wake.get('refresh_before') or 'until disconnected'
 
 
 def clear_wake():
@@ -793,10 +891,13 @@ def clear_wake():
     if wake is None:
         return 'WAKE_OFF', None
     try:
-        rpc('events/unsubscribe', {'name': 'work.available', 'arguments': {},
-                                   'delivery': {'mode': 'webhook', 'url': wake['url']}}, 30)
+        if wake.get('webhook_id'):
+            rpc('tools/call', {'name': 'delete_wake_webhook',
+                               'arguments': {'webhook_id': wake['webhook_id']}}, 30)
+        elif not wake.get('pending'):
+            rpc('events/unsubscribe', {'name': 'work.available', 'arguments': {},
+                                       'delivery': {'mode': 'webhook', 'url': wake['url']}}, 30)
     except (AuthFailed, Transient) as exc:
-        # The subscription still lapses within a week without renewal.
         event('WAKE_OFF_FAILED', reason=str(exc))
     os.unlink(path('wake.json'))
     return 'WAKE_OFF', None
@@ -809,7 +910,9 @@ def wake_summary():
         return {'configured': False, 'error': str(exc)}
     if wake is None:
         return {'configured': False}
-    return {'configured': True, 'host': urllib.parse.urlsplit(wake['url']).hostname,
+    kind = 'pending' if wake.get('pending') else 'webhook' if wake.get('webhook_id') else 'events'
+    return {'configured': True, 'kind': kind, 'host': urllib.parse.urlsplit(wake['url']).hostname,
+            'key_from': 'environment' if wake.get('key_env') else 'pasted',
             'refreshed_at': wake.get('refreshed_at'), 'refresh_before': wake.get('refresh_before'),
             'error': wake.get('error')}
 
@@ -976,7 +1079,7 @@ def main():
     operations.add_argument('--resume', metavar='BATCH_ID', help='recover saved work only after verifying its prior owner ended')
     operations.add_argument('--again', metavar='SESSION_ID', help='continue this session after AGAIN')
     operations.add_argument('--wake', action='store_true',
-                            help='register the routine webhook URL and key, read from stdin, as Filament\'s wake')
+                            help='register the routine webhook URL and key (or env:NAME), read from stdin, as Filament\'s wake')
     operations.add_argument('--wake-off', action='store_true', help='stop Filament\'s webhook wake')
     operations.add_argument('--update', action='store_true',
                             help='install and report the guide version Filament released; prints one line')
