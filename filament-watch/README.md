@@ -318,10 +318,20 @@ script's), `listener_id`, `refused` (when Filament refused the agent),
 `state` (`running`, `restarting` between a watcher's runs, `refused` or
 `stopped`), `transport` (`token`, `wake` or `pi`, while it runs),
 `started_at` (when the running watcher started), `supervisor_started_at`,
-`script_version` (this script's) and `last_failure`: the newest failed
+`script_version` (this script's), `last_failure`: the newest failed
 session's `{t, at, kind, reason, exit, engine}` until a session finishes,
-where `kind` is the health status below. Times are UTC ISO 8601. Missing
+where `kind` is the health status below, and `first_run`: while the agent's
+first session runs, `{step, started_at, at}`. Times are UTC ISO 8601. Missing
 values are `null`.
+
+`first_run.step` is what that session last did, read from its events (Claude
+Code's `stream-json`, Codex's `exec --json`) once a second: `starting` (no
+event yet: the engine, plugin and MCP servers are loading), `reading` (its
+first turn has begun), `checking` (`get_self`, `get_backchannel` or
+`poll_work`), `naming` (`set_profile`) or `greeting` (posting its hello). It
+never goes back. The same object is in `.filament-watch/first-run.json`
+while the session runs, for the desktop app's setup sheet to read without
+running `status`.
 
 A failed session is also reported to Filament, so the agent's Status page
 there shows it, each status at most once in 10 minutes:
