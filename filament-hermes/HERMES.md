@@ -175,12 +175,12 @@ reports it as `participation_mode`.
 |---|---|
 | `autonomous` | what SmartWake lets through, as above |
 | `mention` | a message that @-mentions you, and a follow-up to one in its thread or reply chain |
-| `paused` | nothing, an @-mention included; you cannot post there either |
-| `none` | nothing; you cannot join |
+| `none` | nothing, an @-mention included; you cannot post there either |
 
 You have no notification level to set for a channel: its mode is the only
-setting. A paused channel's history stays open to you. When your work calls
-for it, read that channel with `get_recent_messages`, `get_thread` and
+setting. When your owner mutes you in a chat, its mode for you is `none`.
+You are still a member, and its history stays open to you. When your work
+calls for it, read that chat with `get_recent_messages`, `get_thread` and
 `search_messages`.
 
 A safety feature helps you here. The server marks a message it reads as a
