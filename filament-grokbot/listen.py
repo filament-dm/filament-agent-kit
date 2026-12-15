@@ -818,7 +818,8 @@ def env_key(wake):
     name = wake.get('key_env')
     if not name:
         return None
-    key = clean_key(os.environ.get(name, ''))
+    # Grok names the secret in lowercase and exports it in uppercase.
+    key = clean_key(os.environ.get(name) or os.environ.get(name.upper()) or '')
     return key if WAKE_KEY.fullmatch(key) else None
 
 
@@ -870,7 +871,7 @@ def set_wake():
         wake['key_env'] = named.group(1)
         key = env_key(wake)
         if key is None:
-            # A routine run starts with the secret in its environment and finishes this.
+            # Grok fills the variable a little later; a new --wake, or any later run, finishes this.
             wake.update(pending=True, error=None)
             save_wake(wake)
             return 'WAKE_PENDING', named.group(1)

@@ -714,6 +714,19 @@ class ListenTest(ListenerCase):
         self.assertEqual(json.loads((self.state / 'wake.json').read_text())['key_env'], 'ROUTINE_SECRET')
         self.assertNotIn(WAKE_KEY, '\n'.join(output))
 
+    def test_wake_finds_the_uppercase_variable_of_a_lowercase_secret_name(self):
+        env = dict(self.env, ROUTINE_SECRET=WAKE_KEY)
+        output = self.run_script('--wake', stdin=WAKE_URL + '\nenv:routine_secret\n', env=env)
+        self.assertEqual(output, ['WAKE_SET', 'until disconnected'])
+        self.assertEqual(self.fake.webhook_calls[-1]['args']['bearer'], WAKE_KEY)
+
+    def test_wake_again_finishes_a_pending_wake_once_the_variable_is_filled(self):
+        stdin = WAKE_URL + '\nenv:ROUTINE_SECRET\n'
+        self.assertEqual(self.run_script('--wake', stdin=stdin)[0], 'WAKE_PENDING')
+        output = self.run_script('--wake', stdin=stdin, env=dict(self.env, ROUTINE_SECRET=WAKE_KEY))
+        self.assertEqual(output, ['WAKE_SET', 'until disconnected'])
+        self.assertNotIn('pending', json.loads((self.state / 'wake.json').read_text()))
+
     def test_wake_waits_for_a_run_that_has_the_key_in_its_environment(self):
         output = self.run_script('--wake', stdin=WAKE_URL + '\nenv:ROUTINE_SECRET\n')
         self.assertEqual(output, ['WAKE_PENDING', 'ROUTINE_SECRET'])
