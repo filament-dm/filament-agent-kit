@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-13.2"
+WATCH_VERSION="2026-12-14.1"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -1703,6 +1703,44 @@ first_run_failed() {
   log "the first session ended before setup finished: ${why:-it said nothing (exit $1)}"
 }
 
+# Where a first session is, from its events so far, for the desktop app's
+# setup sheet: starting (no event yet: the engine, its plugin and its MCP
+# servers are loading), reading (it has begun its first turn), checking (who
+# it is: get_self, get_backchannel, poll_work), naming (set_profile) or
+# greeting (posting its hello). Claude Code's stream-json and Codex's exec
+# --json alike; a line still being written is skipped. Never goes back.
+first_run_step() {
+  local step
+  step=$(jq -Rrn '
+    def rank: {starting: 0, reading: 1, checking: 2, naming: 3, greeting: 4}[.];
+    def step_for_tool: sub("^mcp__.*__"; "")
+      | if . == "get_self" or . == "get_backchannel" or . == "poll_work" then "checking"
+        elif . == "set_profile" then "naming"
+        elif . == "post_message" or . == "reply_in_thread" then "greeting"
+        else "reading" end;
+    [inputs | fromjson? | objects
+      | if .type == "system" and .subtype == "init" then "reading"
+        elif .type == "thread.started" or .type == "turn.started" then "reading"
+        elif .type == "assistant" then (.message.content[]? | objects
+          | select(.type == "tool_use") | .name | strings | step_for_tool)
+        elif .type == "item.started" and .item.type == "mcp_tool_call" then
+          (.item.tool // .item.name | strings | step_for_tool)
+        else empty end]
+    | (["starting"] + .) | max_by(rank)' "$1" 2>/dev/null)
+  echo "${step:-starting}"
+}
+
+# Keeps $STATE/first-run.json ({step, started_at, at}) at the step a running
+# first session is on; `status --json` shows it as first_run.
+note_first_run_step() {
+  local step
+  step=$(first_run_step "$STATE/first-run.out")
+  [ "$step" = "$(jq -r '.step // empty' "$STATE/first-run.json" 2>/dev/null)" ] && return 0
+  jq -nc --arg step "$step" --arg started "$1" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{step: $step, started_at: $started, at: $at}' > "$STATE/first-run.json.tmp.$$" &&
+    mv "$STATE/first-run.json.tmp.$$" "$STATE/first-run.json"
+}
+
 # Returns 0 once the agent has had its first session, or needs none.
 # A frontmatter key's value as written, quotes and all.
 raw_field() {
@@ -1740,7 +1778,7 @@ adopt_flat_file() {
 }
 
 first_run() {
-  local bin started rc cmd=()
+  local bin started started_iso rc cmd=()
   if [ -n "$AGENT_HOME" ]; then
     adopt_flat_file
     has_body "$AGENT_FILE" && return 0
@@ -1771,7 +1809,7 @@ first_run() {
         [ -f "$USER_HOME/.claude/skills/filament-agent/SKILL.md" ] && command=/filament-agent
       cmd=("${AGENT_ENV[@]}" "$bin" -p "$command $NAME"
         --append-system-prompt "$FIRST_NOTE" --permission-mode "$PRINCIPAL_PERMISSION"
-        --allowedTools "mcp__${SERVER}" --output-format json)
+        --allowedTools "mcp__${SERVER}" --output-format stream-json --verbose)
       [ -n "$MODEL" ] && cmd+=(--model "$MODEL")
       ;;
     codex)
@@ -1788,7 +1826,10 @@ first_run() {
   (cd "$AGENT_DIR" && exec "${cmd[@]}") < /dev/null > "$STATE/first-run.out" 2> "$STATE/first-run.err" &
   FIRST_PID=$!
   started=$(now)
+  started_iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  rm -f "$STATE/first-run.json"
   while kill -0 "$FIRST_PID" 2>/dev/null; do
+    note_first_run_step "$started_iso"
     if [ $(($(now) - started)) -gt "$TIMEOUT" ]; then
       log "stopping the first session after ${TIMEOUT}s"
       stop_pid "$FIRST_PID"
@@ -1798,6 +1839,7 @@ first_run() {
   wait "$FIRST_PID"
   rc=$?
   FIRST_PID=""
+  rm -f "$STATE/first-run.json"
   if [ -n "$AGENT_HOME" ]; then
     adopt_flat_file
     if ! has_body "$AGENT_FILE"; then
@@ -1914,7 +1956,7 @@ shutdown() {
   log "stopping"
   [ -n "$PI_PID" ] && stop_pid "$PI_PID"
   [ -n "$PI_MARKER" ] && rm -f "$PI_MARKER"
-  [ -n "$FIRST_PID" ] && stop_pid "$FIRST_PID"
+  [ -n "$FIRST_PID" ] && stop_pid "$FIRST_PID" && rm -f "$STATE/first-run.json"
   for pidf in "$STATE"/runs/*.pid; do
     [ -f "$pidf" ] || continue
     pid=$(cat "$pidf")
@@ -2586,7 +2628,8 @@ status_cmd() {
       --argjson login "$login" --argjson desktop "$desktop" --arg log "$STATE/log" \
       --arg tail "$(tail -n 10 "$STATE/log" 2>/dev/null)" --arg state "$state" --arg started "$started" \
       --arg sup_started "$sup_started" --arg script "$WATCH_VERSION" \
-      --argjson failure "$({ [ -s "$STATE/last-failure" ] && jq -c . "$STATE/last-failure"; } 2>/dev/null || echo null)" '
+      --argjson failure "$({ [ -s "$STATE/last-failure" ] && jq -c . "$STATE/last-failure"; } 2>/dev/null || echo null)" \
+      --argjson first_run "$({ [ -n "$pid" ] && [ -s "$STATE/first-run.json" ] && jq -c . "$STATE/first-run.json"; } 2>/dev/null || echo null)" '
       def nul: if . == "" then null else . end;
       {agent: $agent, name: ($name | nul), home: ($home | nul), dir: $dir, server: $server,
        engine: $engine, running: ($pid != ""), pid: ($pid | nul | if . then tonumber else . end),
@@ -2597,7 +2640,8 @@ status_cmd() {
        state: $state, transport: ($mode | nul),
        started_at: ($started | nul | if . then (tonumber | todate) else . end),
        supervisor_started_at: ($sup_started | nul), script_version: $script,
-       last_failure: ($failure | if . then .at = (.t | todate) else . end)}'
+       last_failure: ($failure | if . then .at = (.t | todate) else . end),
+       first_run: $first_run}'
     return 0
   fi
   if [ -n "$pid" ]; then echo "running (pid $pid)"; else echo "not running"; fi

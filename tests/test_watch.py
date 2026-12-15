@@ -180,6 +180,12 @@ if prompt.startswith(("/filament:filament-agent ", "/filament-agent ")):
     name_file = Path(".filament-agent-name")
     slug = prompt.split(" ", 1)[1].strip()
     home_file = Path(os.environ["FILAMENT_AGENTS_DIR"], slug, "filament-agent.md")
+    if os.environ.get("FAKE_FIRST_RUN_SECONDS"):
+        # Streams its first events, then takes a while, as a real one does.
+        print(json.dumps({"type": "system", "subtype": "init"}), flush=True)
+        print(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": f"mcp__filament-{slug}__get_self"}]}}), flush=True)
+        time.sleep(float(os.environ["FAKE_FIRST_RUN_SECONDS"]))
     if os.environ.get("FAKE_FIRST_RUN") == "fail":
         pass
     elif os.environ.get("FAKE_FIRST_RUN") == "flat":
@@ -552,6 +558,8 @@ class WatchTests(unittest.TestCase):
                 return "mcp"
             if args[:1] == ["auth"]:
                 return "auth"
+            if args[args.index("-p") + 1].startswith(("/filament:filament-agent ", "/filament-agent ")):
+                return "work"
             if "stream-json" in args:
                 return "fetch"
             if "steering dispatcher" in args[args.index("-p") + 1]:
@@ -861,6 +869,24 @@ class WatchTests(unittest.TestCase):
         calls = self.claude_calls()
         self.assertEqual(self.value(calls[0], "-p"), "/filament:filament-agent tester", self.log)
         self.assertTrue((self.agents / "tester.md").exists())
+
+    @posix_only
+    def test_a_running_first_session_shows_its_step(self):
+        home = self.use_home(body=False)
+        env = {**self.token_env(), "FAKE_FIRST_RUN_SECONDS": "6"}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        self.start_watch(env)
+        step = home / ".filament-watch/first-run.json"
+        self.assertTrue(self.wait_for(lambda: step.exists() and json.loads(step.read_text())["step"] == "checking"),
+                        step.read_text() if step.exists() else "no first-run.json")
+        first_run = json.loads(self.run_watch(env, "status", "--json").stdout)["first_run"]
+        self.assertEqual(first_run["step"], "checking")
+        self.assertRegex(first_run["started_at"], r"^\d{4}-\d\d-\d\dT")
+        args = self.claude_calls()[0]
+        self.assertEqual(self.value(args, "--output-format"), "stream-json")
+        self.assertIn("--verbose", args)
+        # Gone once the session ends.
+        self.assertTrue(self.wait_for(lambda: not step.exists()), step.read_text() if step.exists() else "")
 
     def test_a_failed_first_session_says_why_from_claudes_json(self):
         home = self.use_home(body=False)
@@ -1754,8 +1780,9 @@ class WatchTests(unittest.TestCase):
             "agent", "name", "home", "dir", "server", "engine", "running", "pid", "supervisor_pid",
             "mode", "version", "listener_id", "refused", "listening_elsewhere", "starts_at_login",
             "desktop_app", "log", "log_tail", "state", "transport", "started_at",
-            "supervisor_started_at", "script_version", "last_failure"})
+            "supervisor_started_at", "script_version", "last_failure", "first_run"})
         self.assertIsNone(status["last_failure"])
+        self.assertIsNone(status["first_run"])
         self.assertEqual(stopped["state"], "stopped")
         self.assertIsNone(stopped["transport"])
         self.assertIsNone(stopped["started_at"])
