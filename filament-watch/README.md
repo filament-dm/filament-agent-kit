@@ -328,8 +328,9 @@ values are `null`.
 Code's `stream-json`, Codex's `exec --json`) once a second: `starting` (no
 event yet: the engine, plugin and MCP servers are loading), `reading` (its
 first turn has begun), `checking` (`get_self`, `get_backchannel` or
-`poll_work`), `naming` (`set_profile`) or `greeting` (posting its hello). It
-never goes back. The same object is in `.filament-watch/first-run.json`
+`poll_work`) or `greeting` (posting its hello with `post_message`,
+`reply_in_thread` or `message_principal`; its avatar and look around come
+after). It never goes back. The same object is in `.filament-watch/first-run.json`
 while the session runs, for the desktop app's setup sheet to read without
 running `status`.
 

@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-14.1"
+WATCH_VERSION="2026-12-15.1"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -1713,17 +1713,17 @@ first_run_failed() {
 # Where a first session is, from its events so far, for the desktop app's
 # setup sheet: starting (no event yet: the engine, its plugin and its MCP
 # servers are loading), reading (it has begun its first turn), checking (who
-# it is: get_self, get_backchannel, poll_work), naming (set_profile) or
-# greeting (posting its hello). Claude Code's stream-json and Codex's exec
-# --json alike; a line still being written is skipped. Never goes back.
+# it is: get_self, get_backchannel, poll_work) or greeting (posting its
+# hello, which Codex sends with message_principal; its avatar and its look
+# around come after). Claude Code's stream-json and Codex's exec --json
+# alike; a line still being written is skipped. Never goes back.
 first_run_step() {
   local step
   step=$(jq -Rrn '
-    def rank: {starting: 0, reading: 1, checking: 2, naming: 3, greeting: 4}[.];
+    def rank: {starting: 0, reading: 1, checking: 2, greeting: 3}[.];
     def step_for_tool: sub("^mcp__.*__"; "")
       | if . == "get_self" or . == "get_backchannel" or . == "poll_work" then "checking"
-        elif . == "set_profile" then "naming"
-        elif . == "post_message" or . == "reply_in_thread" then "greeting"
+        elif . == "post_message" or . == "reply_in_thread" or . == "message_principal" then "greeting"
         else "reading" end;
     [inputs | fromjson? | objects
       | if .type == "system" and .subtype == "init" then "reading"

@@ -183,8 +183,9 @@ if prompt.startswith(("/filament:filament-agent ", "/filament-agent ")):
     if os.environ.get("FAKE_FIRST_RUN_SECONDS"):
         # Streams its first events, then takes a while, as a real one does.
         print(json.dumps({"type": "system", "subtype": "init"}), flush=True)
-        print(json.dumps({"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "name": f"mcp__filament-{slug}__get_self"}]}}), flush=True)
+        for tool in os.environ.get("FAKE_FIRST_RUN_TOOLS", "get_self").split(","):
+            print(json.dumps({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "name": f"mcp__filament-{slug}__{tool}"}]}}), flush=True)
         time.sleep(float(os.environ["FAKE_FIRST_RUN_SECONDS"]))
     if os.environ.get("FAKE_FIRST_RUN") == "fail":
         pass
@@ -877,6 +878,18 @@ class WatchTests(unittest.TestCase):
         calls = self.claude_calls()
         self.assertEqual(self.value(calls[0], "-p"), "/filament:filament-agent tester", self.log)
         self.assertTrue((self.agents / "tester.md").exists())
+
+    @posix_only
+    def test_a_hello_sent_to_the_principal_is_the_greeting_step(self):
+        # Codex says hello with message_principal; the avatar comes after it.
+        home = self.use_home(body=False)
+        env = {**self.token_env(), "FAKE_FIRST_RUN_SECONDS": "6",
+               "FAKE_FIRST_RUN_TOOLS": "get_self,message_principal,set_profile"}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        self.start_watch(env)
+        step = home / ".filament-watch/first-run.json"
+        self.assertTrue(self.wait_for(lambda: step.exists() and json.loads(step.read_text())["step"] == "greeting"),
+                        step.read_text() if step.exists() else "no first-run.json")
 
     @posix_only
     def test_a_running_first_session_shows_its_step(self):
