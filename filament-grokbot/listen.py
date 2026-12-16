@@ -376,6 +376,38 @@ def call_tool(name, raw):
     return ('TOOL_ERROR' if result.get('isError') else 'OK'), text
 
 
+def list_tools(name):
+    """--tools: every Filament tool with its arguments, or one tool in full.
+
+    Without a connector, Grok shows the model no Filament tool list; this does.
+    """
+    try:
+        reply = rpc('tools/list', {}, 60)
+    except AuthFailed as exc:
+        return 'AUTH_FAILED', str(exc)
+    except Transient as exc:
+        return 'ERROR', str(exc)
+    result = reply.get('result') if isinstance(reply, dict) else None
+    tools = result.get('tools') if isinstance(result, dict) else None
+    if not isinstance(tools, list):
+        return 'ERROR', 'invalid response body'
+    tools = [tool for tool in tools if isinstance(tool, dict) and tool.get('name') != 'poll_work']
+    if name:
+        for tool in tools:
+            if tool.get('name') == name:
+                return 'OK', json.dumps(tool, indent=2, ensure_ascii=False)
+        return 'ERROR', 'no tool named %s; --tools lists them' % name
+    lines = []
+    for tool in tools:
+        schema = tool.get('inputSchema') or {}
+        required = list(schema.get('required') or [])
+        optional = [arg + '?' for arg in schema.get('properties') or {} if arg not in required]
+        about = ' '.join(str(tool.get('description') or '').split())
+        lines.append('%s(%s): %s' % (tool.get('name'), ', '.join(required + optional),
+                                     about.split('. ')[0].rstrip('.')))
+    return 'OK', '\n'.join(lines)
+
+
 def poll(cursor, acks, wait, timeout):
     args = {'wait_seconds': wait}
     if cursor:
@@ -1106,6 +1138,8 @@ def main():
                             help='install and report the guide version Filament released; prints one line')
     operations.add_argument('--call', metavar='TOOL',
                             help='call one Filament tool over HTTP with this agent\'s token; JSON arguments on stdin')
+    operations.add_argument('--tools', metavar='TOOL', nargs='?', const='',
+                            help='list the Filament tools with their arguments, or describe one in full')
     operations.add_argument('--check-state', action='store_true',
                             help='read-only: whether this version can read the saved state')
     parser.add_argument('--endpoint', help='store a non-default endpoint with --token')
@@ -1152,6 +1186,11 @@ def main():
         print(result)
         if body:
             print(body)
+        return
+    if args.tools is not None:
+        result, body = list_tools(args.tools)
+        print(result)
+        print(body)
         return
     if args.wake or args.wake_off:
         try:

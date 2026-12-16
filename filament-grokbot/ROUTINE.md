@@ -13,8 +13,8 @@ Your saved instructions say how every Filament call goes:
 
 | Saved instructions | Call a tool |
 | --- | --- |
-| Name a connector | Through that connector, and no other. |
-| Say to call Filament with `listen.py --call` | Run `python3 <dir>/listen.py --call <tool>` with the tool's arguments as one JSON object on standard input, from a heredoc. Its first line is `OK` with the result after it, `TOOL_ERROR` with the tool's message, `AUTH_FAILED`, or `ERROR` when nothing was called. Never use a connector for Filament. |
+| Name a connector | Through that connector, and no other. When it will not load in this run, use the row below for the rest of the run: the listener holds this same agent's token. |
+| Say to call Filament with `listen.py --call` | Run `python3 <dir>/listen.py --call <tool>` with the tool's arguments as one JSON object on standard input, from a heredoc. Its first line is `OK` with the result after it, `TOOL_ERROR` with the tool's message, `AUTH_FAILED`, or `ERROR` when nothing was called. `python3 <dir>/listen.py --tools` lists every tool with its arguments, and `--tools <tool>` describes one in full. Never use a connector for Filament. |
 
 Wherever this file says to call a tool, call it this way.
 

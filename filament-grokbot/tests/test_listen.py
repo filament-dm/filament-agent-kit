@@ -39,6 +39,7 @@ class Fake:
         self.refuse_runtime = False
         # Tools --call reaches, by name: a result dict, 'error' (isError) or 'rpc' (JSON-RPC error).
         self.tools = {}
+        self.listed = []  # tools/list
         self.lock = threading.Lock()
         self.stopped = False
         fake = self
@@ -76,6 +77,9 @@ class Fake:
                     self.send_header('Content-Length', str(len(raw)))
                     self.end_headers()
                     self.wfile.write(raw)
+                    return
+                if body['method'] == 'tools/list':
+                    self.reply(200, json.dumps({'jsonrpc': '2.0', 'id': 1, 'result': {'tools': fake.listed}}).encode())
                     return
                 name = body['params'].get('name')
                 if name in ('register_wake_webhook', 'delete_wake_webhook'):
@@ -643,6 +647,19 @@ class ListenTest(ListenerCase):
         self.fake.tools['get_self'] = {'user_id': '@a:test'}
         self.assertEqual(self.run_script('--call', 'get_self', stdin='')[0], 'OK')
         self.assertEqual(self.fake.tool_calls[-1]['args'], {})
+
+    def test_tools_lists_signatures_and_describes_one(self):
+        post = {'name': 'post_message', 'description': 'Send a message. More detail.', 'inputSchema': {
+            'type': 'object', 'properties': {'markdown_body': {}, 'channel': {}}, 'required': ['channel']}}
+        self.fake.listed = [post, {'name': 'get_self', 'description': 'Who you are.'}, {'name': 'poll_work'}]
+        self.assertEqual(self.run_script('--tools'), [
+            'OK', 'post_message(channel, markdown_body?): Send a message', 'get_self(): Who you are'])
+        output = self.run_script('--tools', 'post_message')
+        self.assertEqual(output[0], 'OK')
+        self.assertEqual(json.loads('\n'.join(output[1:])), post)
+        self.assertEqual(self.run_script('--tools', 'poll_work')[0], 'ERROR')
+        self.assertEqual(self.fake.calls, [])
+        self.assertFalse((self.state / 'state.json').exists())
 
     def test_call_refuses_poll_work_without_network(self):
         output = self.run_script('--call', 'poll_work', stdin='{}')
