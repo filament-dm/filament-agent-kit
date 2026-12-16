@@ -29,6 +29,8 @@ class Fake:
     def __init__(self):
         self.queue, self.calls = [], []
         self.events, self.event_calls = [], []
+        # register_wake_webhook and delete_wake_webhook; False answers like a server without them.
+        self.webhook_tools, self.webhook_errors, self.webhook_calls = True, [], []
         # Read tools answer from here, by tool name; missing means empty.
         self.reads, self.read_calls = {}, []
         # get_self and report_guide_version, and files served for --update.
@@ -37,6 +39,7 @@ class Fake:
         self.refuse_runtime = False
         # Tools --call reaches, by name: a result dict, 'error' (isError) or 'rpc' (JSON-RPC error).
         self.tools = {}
+        self.listed = []  # tools/list
         self.lock = threading.Lock()
         self.stopped = False
         fake = self
@@ -75,7 +78,27 @@ class Fake:
                     self.end_headers()
                     self.wfile.write(raw)
                     return
+                if body['method'] == 'tools/list':
+                    self.reply(200, json.dumps({'jsonrpc': '2.0', 'id': 1, 'result': {'tools': fake.listed}}).encode())
+                    return
                 name = body['params'].get('name')
+                if name in ('register_wake_webhook', 'delete_wake_webhook'):
+                    with fake.lock:
+                        fake.webhook_calls.append({'name': name, 'args': body['params']['arguments']})
+                        error = fake.webhook_errors.pop(0) if fake.webhook_errors else None
+                    if not fake.webhook_tools:
+                        reply = {'jsonrpc': '2.0', 'id': 1,
+                                 'error': {'code': -32602, 'message': 'Unknown tool: ' + name}}
+                    elif error:
+                        reply = {'jsonrpc': '2.0', 'id': 1,
+                                 'result': {'isError': True, 'content': [{'type': 'text', 'text': error}]}}
+                    else:
+                        data = {'webhook_id': 'sub_1', 'expires_at': None} if name.startswith('register') \
+                            else {'deleted': True}
+                        reply = {'jsonrpc': '2.0', 'id': 1,
+                                 'result': {'content': [{'type': 'text', 'text': json.dumps(data)}]}}
+                    self.reply(200, json.dumps(reply).encode())
+                    return
                 if name in ('get_self', 'report_guide_version', 'report_runtime'):
                     with fake.lock:
                         fake.tool_calls.append({'name': name, 'args': body['params']['arguments']})
@@ -625,6 +648,19 @@ class ListenTest(ListenerCase):
         self.assertEqual(self.run_script('--call', 'get_self', stdin='')[0], 'OK')
         self.assertEqual(self.fake.tool_calls[-1]['args'], {})
 
+    def test_tools_lists_signatures_and_describes_one(self):
+        post = {'name': 'post_message', 'description': 'Send a message. More detail.', 'inputSchema': {
+            'type': 'object', 'properties': {'markdown_body': {}, 'channel': {}}, 'required': ['channel']}}
+        self.fake.listed = [post, {'name': 'get_self', 'description': 'Who you are.'}, {'name': 'poll_work'}]
+        self.assertEqual(self.run_script('--tools'), [
+            'OK', 'post_message(channel, markdown_body?): Send a message', 'get_self(): Who you are'])
+        output = self.run_script('--tools', 'post_message')
+        self.assertEqual(output[0], 'OK')
+        self.assertEqual(json.loads('\n'.join(output[1:])), post)
+        self.assertEqual(self.run_script('--tools', 'poll_work')[0], 'ERROR')
+        self.assertEqual(self.fake.calls, [])
+        self.assertFalse((self.state / 'state.json').exists())
+
     def test_call_refuses_poll_work_without_network(self):
         output = self.run_script('--call', 'poll_work', stdin='{}')
         self.assertEqual(output[0], 'ERROR')
@@ -650,62 +686,158 @@ class ListenTest(ListenerCase):
     def test_wake_takes_the_header_value_as_the_key(self):
         for key in ('Bearer ' + WAKE_KEY, 'Authorization: Bearer ' + WAKE_KEY):
             self.assertEqual(self.wake(key)[0], 'WAKE_SET')
-            self.assertEqual(self.fake.event_calls[-1]['params']['delivery']['bearer'], WAKE_KEY)
+            self.assertEqual(self.fake.webhook_calls[-1]['args']['bearer'], WAKE_KEY)
 
-    def test_wake_registers_the_routine_webhook(self):
+    def test_wake_registers_a_webhook_that_needs_no_renewal(self):
+        self.assertEqual(self.wake(), ['WAKE_SET', 'until disconnected'])
+        (call,) = self.fake.webhook_calls
+        self.assertEqual((call['name'], call['args']),
+                         ('register_wake_webhook', {'url': WAKE_URL, 'bearer': WAKE_KEY, 'payload': 'nudge'}))
+        self.assertEqual(json.loads((self.state / 'wake.json').read_text())['webhook_id'], 'sub_1')
+        self.assertEqual((self.state / 'wake.json').stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.fake.event_calls, self.fake.calls), ([], []))
+
+    def test_wake_falls_back_to_an_events_subscription_on_an_older_server(self):
+        self.fake.webhook_tools = False
         self.assertEqual(self.wake(), ['WAKE_SET', '2026-10-29T00:00:00.000Z'])
         (call,) = self.fake.event_calls
         self.assertEqual(call['method'], 'events/subscribe')
-        self.assertEqual(call['params']['name'], 'work.available')
         self.assertIsNone(call['params']['ttlMs'])
         self.assertEqual(call['params']['delivery'],
                          {'mode': 'webhook', 'url': WAKE_URL, 'bearer': WAKE_KEY, 'payload': 'nudge'})
-        self.assertEqual((self.state / 'wake.json').stat().st_mode & 0o777, 0o600)
-        self.assertEqual(self.fake.calls, [])
+        self.assertNotIn('webhook_id', json.loads((self.state / 'wake.json').read_text()))
 
     def test_wake_rejects_other_urls_and_keys_without_network(self):
         for url, key in (('https://example.com/hook', WAKE_KEY), ('http://api2.cursor.sh/automations/webhook/x', WAKE_KEY),
-                         ('https://api2.cursor.sh/', WAKE_KEY), (WAKE_URL, 'has space'), (WAKE_URL, '')):
+                         ('https://api2.cursor.sh/', WAKE_KEY), (WAKE_URL, 'has space'), (WAKE_URL, ''),
+                         (WAKE_URL, 'env:1BAD')):
             output = self.run_script('--wake', stdin=url + '\n' + key + '\n')
             self.assertEqual(output[0], 'WAKE_FAILED', (url, key))
-        self.assertEqual(self.fake.event_calls, [])
+        self.assertEqual((self.fake.event_calls, self.fake.webhook_calls), ([], []))
         self.assertFalse((self.state / 'wake.json').exists())
 
     def test_refused_wake_is_not_stored(self):
-        self.fake.events = [{'error': 'bearer_host_not_allowed'}]
-        self.assertEqual(self.wake(), ['WAKE_FAILED', 'bearer_host_not_allowed'])
+        self.fake.webhook_errors = ['Bearer delivery is not allowed to this URL (bearer_url_not_allowed)']
+        output = self.wake()
+        self.assertEqual(output[0], 'WAKE_FAILED')
+        self.assertIn('bearer_url_not_allowed', output[1])
         self.assertFalse((self.state / 'wake.json').exists())
+
+    def test_wake_reads_the_key_from_the_named_environment_variable(self):
+        env = dict(self.env, ROUTINE_SECRET=WAKE_KEY)
+        output = self.run_script('--wake', stdin=WAKE_URL + '\nenv:ROUTINE_SECRET\n', env=env)
+        self.assertEqual(output, ['WAKE_SET', 'until disconnected'])
+        self.assertEqual(self.fake.webhook_calls[-1]['args']['bearer'], WAKE_KEY)
+        self.assertEqual(json.loads((self.state / 'wake.json').read_text())['key_env'], 'ROUTINE_SECRET')
+        self.assertNotIn(WAKE_KEY, '\n'.join(output))
+
+    def test_wake_finds_the_uppercase_variable_of_a_lowercase_secret_name(self):
+        env = dict(self.env, ROUTINE_SECRET=WAKE_KEY)
+        output = self.run_script('--wake', stdin=WAKE_URL + '\nenv:routine_secret\n', env=env)
+        self.assertEqual(output, ['WAKE_SET', 'until disconnected'])
+        self.assertEqual(self.fake.webhook_calls[-1]['args']['bearer'], WAKE_KEY)
+
+    def test_wake_again_finishes_a_pending_wake_once_the_variable_is_filled(self):
+        stdin = WAKE_URL + '\nenv:ROUTINE_SECRET\n'
+        self.assertEqual(self.run_script('--wake', stdin=stdin)[0], 'WAKE_PENDING')
+        # The wait counts from the first attempt, however many follow.
+        wake = json.loads((self.state / 'wake.json').read_text())
+        wake['pending_since'] -= 300
+        (self.state / 'wake.json').write_text(json.dumps(wake))
+        self.assertEqual(self.run_script('--wake', stdin=stdin)[0], 'WAKE_PENDING')
+        output = self.run_script('--wake', stdin=stdin, env=dict(self.env, ROUTINE_SECRET=WAKE_KEY))
+        self.assertEqual(output, ['WAKE_SET', 'until disconnected'])
+        self.assertNotIn('pending', json.loads((self.state / 'wake.json').read_text()))
+        status = json.loads('\n'.join(self.run_script('--status')))['wake']
+        self.assertAlmostEqual(status['key_wait_seconds'], 300, delta=20)
+        self.assertIsNone(status['pending_since'])
+        log = (self.state / 'listen.jsonl').read_text()
+        self.assertEqual((log.count('"WAKE_PENDING"'), log.count('"WAKE_SET"')), (2, 1))
+        self.assertNotIn(WAKE_KEY, log)
+        self.assertNotIn('routine-1', log)
+
+    def test_short_check_hands_over_a_message_sent_during_setup_and_ends(self):
+        self.wake()
+        self.fake.queue = [{'work': [item('early')]}]
+        output = self.run_script('--check', '1')
+        self.assertEqual(output[0], 'WORK 1')
+        self.assertEqual(self.run_script('--done', self.body(output)['batch_id'], '--follow', '1'), ['END'])
+
+    def test_wake_waits_for_a_run_that_has_the_key_in_its_environment(self):
+        output = self.run_script('--wake', stdin=WAKE_URL + '\nenv:ROUTINE_SECRET\n')
+        self.assertEqual(output, ['WAKE_PENDING', 'ROUTINE_SECRET'])
+        self.assertEqual((self.fake.webhook_calls, self.fake.calls), ([], []))
+        self.assertEqual(json.loads('\n'.join(self.run_script('--status')))['wake']['kind'], 'pending')
+        self.fake.queue = [{'work': [item('e1')]}]
+        self.assertEqual(self.run_script('--check', '1')[0], 'WORK 1')
+        self.assertEqual(self.fake.webhook_calls, [])
+        env = dict(self.env, ROUTINE_SECRET=WAKE_KEY)
+        (self.state / 'state.json').unlink()
+        self.fake.queue = [{'work': [item('e2')]}]
+        self.assertEqual(self.run_script('--check', '1', env=env)[0], 'WORK 1')
+        self.assertEqual(self.fake.webhook_calls[-1]['args']['bearer'], WAKE_KEY)
+        wake = json.loads((self.state / 'wake.json').read_text())
+        self.assertEqual((wake.get('pending'), wake['webhook_id']), (None, 'sub_1'))
+
+    def test_start_takes_a_rotated_key_from_the_environment(self):
+        env = dict(self.env, ROUTINE_SECRET=WAKE_KEY)
+        self.run_script('--wake', stdin=WAKE_URL + '\nenv:ROUTINE_SECRET\n', env=env)
+        rotated = 'crsr_' + 'c' * 64
+        self.fake.queue = [{'work': [item('e1')]}]
+        self.assertEqual(self.run_script('--check', '1', env=dict(self.env, ROUTINE_SECRET=rotated))[0], 'WORK 1')
+        self.assertEqual(self.fake.webhook_calls[-1]['args']['bearer'], rotated)
 
     def test_status_shows_the_wake_without_secrets(self):
         self.wake()
         output = '\n'.join(self.run_script('--status'))
         wake = json.loads(output)['wake']
-        self.assertEqual((wake['configured'], wake['host'], wake['error']), (True, 'api2.cursor.sh', None))
+        self.assertEqual((wake['configured'], wake['kind'], wake['host'], wake['error']),
+                         (True, 'webhook', 'api2.cursor.sh', None))
         self.assertNotIn(WAKE_KEY, output)
         self.assertNotIn('routine-1', output)
 
-    def test_start_renews_an_old_wake_before_polling(self):
+    def test_start_moves_an_events_subscription_to_a_lasting_webhook(self):
+        (self.state / 'wake.json').write_text(json.dumps({'url': WAKE_URL, 'key': WAKE_KEY,
+                                                          'refreshed_at': time.time(), 'error': None}))
+        self.fake.queue = [{'work': [item('e1')]}]
+        self.assertEqual(self.run_script('--check', '1')[0], 'WORK 1')
+        self.assertEqual(self.fake.webhook_calls[-1]['args']['bearer'], WAKE_KEY)
+        self.assertEqual(json.loads((self.state / 'wake.json').read_text())['webhook_id'], 'sub_1')
+        self.assertEqual(self.fake.event_calls, [])
+
+    def test_start_renews_an_events_subscription_on_an_older_server_once_a_day(self):
+        self.fake.webhook_tools = False
+        self.wake()
+        self.fake.queue = [{'work': [item('e1')]}]
+        self.assertEqual(self.run_script('--check', '1')[0], 'WORK 1')
+        self.assertEqual(len(self.fake.event_calls), 2)
+        (self.state / 'state.json').unlink()
+        self.fake.queue = [{'work': [item('e2')]}]
+        self.assertEqual(self.run_script('--check', '1')[0], 'WORK 1')
+        self.assertEqual(len(self.fake.event_calls), 2)
+
+    def test_start_refreshes_an_old_webhook_before_polling(self):
         self.wake()
         wake = json.loads((self.state / 'wake.json').read_text())
         wake['refreshed_at'] = 1
         (self.state / 'wake.json').write_text(json.dumps(wake))
         self.fake.queue = [{'work': [item('e1')]}]
         self.assertEqual(self.run_script('--check', '1')[0], 'WORK 1')
-        self.assertEqual(len(self.fake.event_calls), 2)
+        self.assertEqual(len(self.fake.webhook_calls), 2)
         self.assertGreater(json.loads((self.state / 'wake.json').read_text())['refreshed_at'], 1)
 
-    def test_start_does_not_renew_a_fresh_wake(self):
+    def test_start_does_not_refresh_a_fresh_webhook(self):
         self.wake()
         self.fake.queue = [{'work': [item('e1')]}]
         self.assertEqual(self.run_script('--check', '1')[0], 'WORK 1')
-        self.assertEqual(len(self.fake.event_calls), 1)
+        self.assertEqual(len(self.fake.webhook_calls), 1)
 
     def test_failed_renewal_never_blocks_polling(self):
         self.wake()
         wake = json.loads((self.state / 'wake.json').read_text())
         wake['refreshed_at'] = 1
         (self.state / 'wake.json').write_text(json.dumps(wake))
-        self.fake.events = [{'error': 'invalid_bearer'}]
+        self.fake.webhook_errors = ['invalid_bearer']
         self.fake.queue = [{'work': [item('e1')]}]
         self.assertEqual(self.run_script('--check', '1')[0], 'WORK 1')
         self.assertEqual(json.loads((self.state / 'wake.json').read_text())['error'], 'invalid_bearer')
@@ -718,7 +850,14 @@ class ListenTest(ListenerCase):
         self.fake.queue = [{'work': [item('e1')]}]
         self.assertEqual(self.run_script('--check', '1')[0], 'WORK 1')
 
-    def test_wake_off_unsubscribes_and_forgets(self):
+    def test_wake_off_deletes_the_webhook_and_forgets(self):
+        self.wake()
+        self.assertEqual(self.run_script('--wake-off'), ['WAKE_OFF'])
+        self.assertEqual(self.fake.webhook_calls[-1], {'name': 'delete_wake_webhook', 'args': {'webhook_id': 'sub_1'}})
+        self.assertFalse((self.state / 'wake.json').exists())
+
+    def test_wake_off_unsubscribes_an_events_subscription(self):
+        self.fake.webhook_tools = False
         self.wake()
         self.assertEqual(self.run_script('--wake-off'), ['WAKE_OFF'])
         self.assertEqual(self.fake.event_calls[-1]['method'], 'events/unsubscribe')

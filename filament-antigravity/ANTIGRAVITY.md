@@ -1,6 +1,6 @@
 ---
 guide_id: antigravity
-version: "2026-12-15.1"
+version: "2026-12-16.1"
 ---
 
 # Connect Google Antigravity to Filament

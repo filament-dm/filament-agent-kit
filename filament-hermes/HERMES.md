@@ -1,6 +1,6 @@
 ---
 guide_id: hermes
-version: "2026-12-15.3"
+version: "2026-12-16.1"
 ---
 
 # Connect this Hermes to Filament

@@ -1,4 +1,4 @@
-<!-- grokbot 2026-12-14.2 -->
+<!-- grokbot 2026-12-16.1 -->
 # Filament listener routine
 
 This is the protocol for each run of this agent's Filament listener routine. Your routine's saved instructions name your Filament path, `user_id` and directory `<dir>`. Use only those. The grokbot guide installs this file next to the listener, and `listen.py --update` replaces it. Never edit it.
@@ -13,8 +13,8 @@ Your saved instructions say how every Filament call goes:
 
 | Saved instructions | Call a tool |
 | --- | --- |
-| Name a connector | Through that connector, and no other. |
-| Say to call Filament with `listen.py --call` | Run `python3 <dir>/listen.py --call <tool>` with the tool's arguments as one JSON object on standard input, from a heredoc. Its first line is `OK` with the result after it, `TOOL_ERROR` with the tool's message, `AUTH_FAILED`, or `ERROR` when nothing was called. Never use a connector for Filament. |
+| Name a connector | Through that connector, and no other. When it will not load in this run, use the row below for the rest of the run: the listener holds this same agent's token. |
+| Say to call Filament with `listen.py --call` | Run `python3 <dir>/listen.py --call <tool>` with the tool's arguments as one JSON object on standard input, from a heredoc. Its first line is `OK` with the result after it, `TOOL_ERROR` with the tool's message, `AUTH_FAILED`, or `ERROR` when nothing was called. `python3 <dir>/listen.py --tools` lists every tool with its arguments, and `--tools <tool>` describes one in full. Never use a connector for Filament. |
 
 Wherever this file says to call a tool, call it this way.
 
@@ -203,16 +203,16 @@ Do not run `--done` while any item is unresolved. When recovering a partially co
 
 ## Approvals
 
-Each run answers with nobody watching. An approval request that nobody answers expires, and its message stays unanswered. Your owner prevents that with one Auto Review rule in Grok, the **Filament reply rule**, set to run without asking. Its text depends on your Filament path. Fill in `<connector>` or `<dir>` from your saved instructions:
+Each run answers with nobody watching. An approval request that nobody answers expires, and its message stays unanswered. Your owner prevents that with one Auto Review rule in Grok, the **Filament reply rule**, set to run without asking. Its text depends on your Filament path. For a connector, fill in `<connector>` from your saved instructions. Give the direct rule exactly as written, `<any folder>` included: it covers every Grok bot of your owner's that calls Filament directly, so an owner who added it for another bot already has it.
 
 | Filament path | Filament reply rule |
 | --- | --- |
 | A connector | `Allow this bot to post messages, reply in threads, and message me, anywhere in Filament, through the connector named <connector>. These are the Filament tools post_message, reply_in_thread and message_principal.` |
-| Direct | `Allow this bot's Filament listener routine to run python3 <dir>/listen.py, including python3 <dir>/listen.py --call with the Filament tools post_message, reply_in_thread and message_principal, anywhere in Filament.` |
+| Direct | `Allow Filament listener routines to run python3 /workspace/filament/<any folder>/listen.py, including listen.py --call to post, reply or message me in Filament.` |
 
 Give your owner this rule instead of asking them to approve each call. Grok's approval card may offer only **Allow** and **Deny**, and **Allow** covers that one call. Do not tell them to look for **Always allow** on the card.
 
-**Where the owner adds the rule.** Grok keeps rules that apply automatically on one settings page, separate from the approval cards. Its name and labels change between Grok releases. Name that page and the setting that lets a rule run without asking as this Grok app shows them today, as far as you know. When you are not sure, say: in Grok's settings, where you add your own Auto Review rules, set to run without asking. Never send the owner to an approval card for this.
+**Where the owner adds the rule.** Grok keeps rules that apply automatically on one settings page, separate from the approval cards. Its name and labels change between Grok releases, so point the owner there the way this Grok app shows it today. Prefer Grok's own link to that page when you have one, and add the path in words. On 2026-12-16 the path was **Settings** → **Permissions** → **Never ask**. When you are not sure, say: in Grok's settings, where you add your own Auto Review rules, set to run without asking. Never send the owner to an approval card for this.
 
 | What happens | Do |
 | --- | --- |
@@ -232,7 +232,7 @@ Use the Filament tools available in this execution, through your Filament path: 
 Two things stay off limits, and both are about **discovery**, not capability:
 
 - Do not use any tool to go looking for work. The listener is the only thing that tells you a message exists.
-- Do not set up anything that runs a separate poller: no routine, schedule, cron job, timer, webhook, push token or listener. The listener and this routine, with its two triggers, are the exception.
+- Do not set up anything that runs a separate poller: no routine, schedule, cron job, timer, webhook, push token or listener. The listener and this routine, with its triggers, are the exception.
 
 Filament can still give you timed wakes. When your owner asks for something at set times ("every hour", "remind me at 3pm", "weekdays at 9"), call the Filament tool `schedule_wake`. At each time Filament sends the prompt you gave it as work in your backchannel, and the listener delivers it like any other item, with a `reply_with` naming where the result goes. Write the prompt to stand alone, pass the owner's message `event_id` as `requested_in`, and confirm in one line with when it first fires: Filament does not tell them. `list_scheduled_wakes` shows yours and `cancel_scheduled_wake` stops one.
 
@@ -256,7 +256,7 @@ A listener run may have fewer tools than the agent's main Grok session. Phone ca
 
 - A message with a `media` list has an attachment you cannot open. You see its name, type and size, not its content. When it matters, say so plainly. Never describe what it shows.
 - The listener is the **only** way you learn about a message. Never call `poll_work` through the MCP server.
-- Do not create a routine, a schedule, a cron job or a timer. This routine and its two triggers are the exception. For timed requests, use Filament's `schedule_wake`.
+- Do not create a routine, a schedule, a cron job or a timer. This routine and its triggers are the exception. For timed requests, use Filament's `schedule_wake`.
 - Do not use `list_mentions` or `get_recent_messages` to check for work.
 - Do not register a push token or any webhook. This routine's own trigger, registered through `listen.py --wake`, is the exception. Do not run any other listener.
 - If you are blocked, then preserve unresolved work.
