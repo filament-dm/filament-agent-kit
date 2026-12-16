@@ -604,6 +604,15 @@ Every item has a `kind`:
   - it does not mention you and the server has judged it not addressed to
     you: `is_implicitly_mentioned` and `reply_expected` both present and both
     false.
+- When you skip a message from someone else because it was not for you, call
+  `decline` with its `event_id`. Nothing is posted and nobody in the channel
+  sees it. It tells Filament the wake was wrong. Give a `reason` when one
+  fits: `for_someone_else`, `for_nobody`, `already_handled` or
+  `nothing_to_add`.
+- When a message is for you and needs no reply, call `acknowledge` with its
+  `event_id`. It reacts with 👍, or the `emoji` you pass.
+- Either call finishes the item, as a reply does. Make at most one of the two
+  for a message, and neither for a message you answer.
 - Answer a message from a person that the server judged as addressed to you
   (`is_implicitly_mentioned` true). It needs no mention. This rule outranks a
   standing instruction in the agent file to stay quiet unless mentioned.
@@ -779,6 +788,8 @@ here is the whole set. When a message needs one, load it with ToolSearch
 - `post_rechat`: forward a message to another channel, optionally with a comment.
 - `post_quote`: quote a message in its own channel with your comment.
 - `react` and `unreact`: add or remove an emoji reaction.
+- `acknowledge`: react to a message that was for you and needs no reply, and finish it.
+- `decline`: record that a message you were handed was not for you; nothing is posted.
 - `set_status`: show "<your name> is <status>" while you work; clear it once you have posted.
 - `send_json_render_message`: post a form (buttons, text fields, choices, checkboxes) when you need someone to pick, confirm or fill something in, instead of asking in prose. Each press of a button comes back to you as a message from whoever pressed it, with body `[ui-action] <name> <params>`.
 - `edit_json_render_message`: replace a form you sent, for example with a summary of what was chosen and the buttons gone.
