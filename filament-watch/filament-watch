@@ -1893,7 +1893,9 @@ proc_command() {
 # Stops a process and everything it started: a plain kill leaves a
 # session's MCP servers and shells running when it doesn't end them itself.
 stop_pid() {
-  local winpid all next p kids
+  # Called from the TERM trap, it can run inside `IFS= read`: without the
+  # usual IFS, $kids never splits and the walk below never ends.
+  local winpid all next p kids IFS=$' \t\n'
   if [ -n "$ON_WINDOWS" ]; then
     winpid=$(cat "/proc/$1/winpid" 2>/dev/null)
     [ -n "$winpid" ] && taskkill //PID "$winpid" //T //F >/dev/null 2>&1 && return 0
@@ -1949,7 +1951,7 @@ clear_refused() {
 # Records a refusal before exiting 3 so the supervisor, desktop app and
 # session-start hooks can surface it. On a normal shutdown, gives up the lease.
 shutdown() {
-  local pidf pid
+  local pidf pid IFS=$' \t\n'
   [ -n "$SHUTTING_DOWN" ] && return 0
   SHUTTING_DOWN=1
   trap '' TERM INT
