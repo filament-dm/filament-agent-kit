@@ -197,7 +197,7 @@ Each run answers with nobody watching. An approval request that nobody answers e
 
 Give your owner this rule instead of asking them to approve each call. Grok's approval card may offer only **Allow** and **Deny**, and **Allow** covers that one call. Do not tell them to look for **Always allow** on the card.
 
-**Where the owner adds the rule.** Grok keeps rules that apply automatically on one settings page, separate from the approval cards. Its name and labels change between Grok releases. Say **Settings** → **Permissions** → **Never ask**, unless this Grok app shows it differently. Where Grok lets you link to the page where the owner adds rules, put that link right after it, even when the link shows another name. Use only a link Grok gives you, and never make one up. When you are not sure, say: in Grok's settings, where you add your own Auto Review rules, set to run without asking. Never send the owner to an approval card for this.
+**Where the owner adds the rule.** Grok keeps rules that apply automatically on one settings page, separate from the approval cards. Its name and labels change between Grok releases, so point the owner there the way this Grok app shows it today. Prefer Grok's own link to that page when you have one, and add the path in words. On 2026-12-16 the path was **Settings** → **Permissions** → **Never ask**. When you are not sure, say: in Grok's settings, where you add your own Auto Review rules, set to run without asking. Never send the owner to an approval card for this.
 
 | What happens | Do |
 | --- | --- |

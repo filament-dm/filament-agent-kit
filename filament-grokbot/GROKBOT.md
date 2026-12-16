@@ -34,7 +34,7 @@ Never reuse a Filament MCP server or connector that already exists, even one wit
 
 ### When the connector will not load
 
-After registering it, call `get_self` through it in the same turn, without waiting for the owner. When the connector shows as needing sign-in, loads 0 tools or fails to load, do not retry, sign it in again or register another connector. A connector card that asks to sign in, **Connect** or label an account is this state, even when **Manage** shows the connector as connected. Never end your turn to ask the owner to finish that card. Grok keeps that state for your whole account, so a new connector to the same URL gets stuck the same way. Use the **direct path** instead: every Filament tool goes through the listener, with the same token. From then on, your **Filament path** is direct calls:
+After registering it, call `get_self` through it in the same turn, without waiting for the owner. When the connector shows as needing sign-in, loads 0 tools or fails to load, do not retry, sign it in again or register another connector. Decide by whether that `get_self` call works, not by what the connector's card shows: the card may ask the owner to sign in, **Connect** or label an account. When the call works, use the connector. When it does not, go on in the same turn rather than asking the owner to finish the card. Grok keeps that state for your whole account, so a new connector to the same URL gets stuck the same way. Use the **direct path** instead: every Filament tool goes through the listener, with the same token. From then on, your **Filament path** is direct calls:
 
 ```
 python3 <dir>/listen.py --call <tool> <<'JSON'
@@ -196,7 +196,7 @@ Never guess either value, and never take one from another routine.
 > 2. Under **Webhook**, copy **POST to** and **key**.
 > 3. Paste them here.
 
-Where the host lets you link to its Routines page or to this routine, make **Routines** that link. Do not say what the three steps are for.
+Where this Grok app names these pages or fields differently, use its names. Where the host lets you link to its Routines page or to this routine, make **Routines** that link. Do not say what the three steps are for.
 
 **Finish once the wake is set.** Do these steps in order, whether you read the values yourself or the owner pasted them:
 
