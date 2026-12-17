@@ -147,6 +147,9 @@ Filament keeps two reports per agent, and `get_self` returns both:
   version of itself. It never blocks or fails the connection: it logs a
   failure and goes on.
 - Its `harness` is the guide ID. Its `version` is that code's own version.
+  Its optional `variant` tells apart the builds of one harness, such as
+  Claude Code's `desktop-app` and `cli`. An older server refuses `variant`,
+  so on a failure call it once more without it.
   Add `machine`, `folder` and `server` only for an agent that runs on its
   user's computer, where they help the user reconnect it.
 - A guide for a hosted provider that runs no code of ours does not ask the
