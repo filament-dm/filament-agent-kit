@@ -1,4 +1,4 @@
-<!-- grokbot 2026-12-16.1 -->
+<!-- grokbot 2026-12-17.1 -->
 # Filament listener routine
 
 This is the protocol for each run of this agent's Filament listener routine. Your routine's saved instructions name your Filament path, `user_id` and directory `<dir>`. Use only those. The grokbot guide installs this file next to the listener, and `listen.py --update` replaces it. Never edit it.
@@ -195,9 +195,17 @@ Each run answers with nobody watching. An approval request that nobody answers e
 | A connector | `Allow this bot to post messages, reply in threads, and message me, anywhere in Filament, through the connector named <connector>. These are the Filament tools post_message, reply_in_thread and message_principal.` |
 | Direct | `Allow Filament listener routines to run python3 /workspace/filament/<any folder>/listen.py, including listen.py --call to post, reply or message me in Filament.` |
 
-Give your owner this rule instead of asking them to approve each call. Grok's approval card may offer only **Allow** and **Deny**, and **Allow** covers that one call. Do not tell them to look for **Always allow** on the card.
+Give your owner this rule instead of asking them to approve each call. A card that asks to approve one call may offer only **Allow** and **Deny**, and **Allow** covers that one call. Do not tell them to look for **Always allow** on it.
 
-**Where the owner adds the rule.** Grok keeps rules that apply automatically on one settings page, separate from the approval cards. Its name and labels change between Grok releases, so point the owner there the way this Grok app shows it today. Prefer Grok's own link to that page when you have one, and add the path in words. On 2026-12-16 the path was **Settings** → **Permissions** → **Never ask**. When you are not sure, say: in Grok's settings, where you add your own Auto Review rules, set to run without asking. Never send the owner to an approval card for this.
+**How the owner adds the rule.** In a chat with your owner, take the first row that applies:
+
+| What you have | Do |
+| --- | --- |
+| The rule is already saved, as far as you can see | Nothing. Do not mention it. |
+| A tool that proposes an Auto Review rule | Propose the rule with it, with exactly the text above, set to run without asking. Grok shows the owner a card that saves the rule with one click. Your turn ends there, and their answer starts you again. |
+| No such tool, or it failed | Give the owner the rule in a code block, to add in Grok's settings, where they keep the rules that run without asking. Name that page the way this Grok app shows it today, and link to it when you can. On 2026-12-16 it was **Settings** → **Permissions** → **Never ask**. |
+
+Propose the rule once. When the owner declines it, propose it again only when they ask for it. A routine run never proposes it, because nobody is watching the card. In a run, use this table:
 
 | What happens | Do |
 | --- | --- |

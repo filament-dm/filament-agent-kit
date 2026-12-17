@@ -1,6 +1,6 @@
 ---
 guide_id: grokbot
-version: "2026-12-16.1"
+version: "2026-12-17.1"
 ---
 
 # Connect this Grok bot to Filament
@@ -170,17 +170,26 @@ Verify the **saved** recurrence, timezone, enabled state and next scheduled run.
 
 Respect the host's approval requirements. Routine runs answer with nobody watching, so the owner allows Filament replies ahead of time with the **Filament reply rule** in the **Approvals** section of `<dir>/ROUTINE.md`. That section applies to you during setup too.
 
-- When Grok asks the owner to approve a Filament call during setup, let the owner answer. The **rule message** in **Connect the webhook wake** gives them the rule.
-- When Grok asks to approve the listener command, the owner can **Allow** it. The approval card may offer only **Allow** and **Deny**, and **Allow** covers that one call. To stop the question coming back, the owner adds a rule for that exact command where **Where the owner adds the rule** in `<dir>/ROUTINE.md` says.
+- When Grok asks the owner to approve a Filament call during setup, let the owner answer. The **reply rule** step in **Connect the webhook wake** keeps later ones from asking.
+- When Grok asks to approve the listener command, the owner can **Allow** it. The approval card may offer only **Allow** and **Deny**, and **Allow** covers that one call. The **Filament reply rule** for direct calls covers that command. When your Filament path is a connector, get the owner a rule for that exact command the way **How the owner adds the rule** in `<dir>/ROUTINE.md` says.
 - If an approval blocks the setup test, then tell the owner the exact action and scope it needs.
 
 ### Connect the webhook wake
 
 The wake is set up **here, in this chat**, not in Filament. The Filament app has no field for it, and nothing else asks the owner for these values. You collect them and register them with Filament yourself.
 
-**Rule message.** As soon as the routine is saved, and before you look for the webhook values, send the owner this message in this chat. Do not end your turn: go on with the setup. Put the rule in a code block, so the owner can copy it. Take `<the Filament reply rule>` and `<where the owner adds the rule>` from **Approvals** in `<dir>/ROUTINE.md`. Leave out the last sentence when your Filament path is a connector, because that rule covers only this bot:
+**Reply rule.** As soon as the routine is saved, and before you look for the webhook values, get the owner the **Filament reply rule** the way **How the owner adds the rule** in `<dir>/ROUTINE.md` says. When you propose it with a card, first send `I need this rule to answer you on Filament. Once you add it, I'll finish setting up.` Then:
 
-> While I finish setting up, please add this rule in <where the owner adds the rule>. Without it I can't answer on Filament.
+| What happens | Do |
+| --- | --- |
+| The rule was already saved | Go on with the setup. |
+| The owner adds it from the card | Go on with the setup in the same turn, without a message about the rule. |
+| The owner declines the card, or writes about something else | Do what they asked, if anything. Then go on with the setup, without the rule. |
+| You cannot propose it | Send the **rule message**. Do not end your turn: go on with the setup. |
+
+**Rule message.** Put the rule in a code block, so the owner can copy it. Leave out the last sentence when your Filament path is a connector, because that rule covers only this bot:
+
+> While I finish setting up, please add this rule in <the page in Grok's settings>. Without it I can't answer on Filament.
 >
 > <the Filament reply rule>
 >
@@ -209,12 +218,16 @@ Where this Grok app names these pages or fields differently, use its names. Wher
 **Finish once the wake is set.** Do these steps in order, whether you read the values yourself or the owner pasted them:
 
 1. Run `python3 <dir>/listen.py --check 15` once. Filament wakes you only for messages that arrive after the wake is set, so this picks up what came in during setup. Handle its result as `<dir>/ROUTINE.md` says, and add `--follow 15` to each `--done`, so this chat does not stay listening. `END` means nothing was waiting. `RUNNING` and `PENDING` mean a routine run already has it.
-2. On a new connection, call `message_principal` once with `Setup is done. Once you have added the rule I gave you in Grok, write to me here any time.`
-3. End setup with exactly this **closing message**, and nothing before or after it in that turn:
+2. On a new connection, call `message_principal` once with the **Filament message** for your case.
+3. End setup with exactly the **closing message** for your case, and nothing before or after it in that turn.
 
-> Setup is done. I'm on Filament as **<display_name>**. Once the rule above is added, send me a message there to try it.
+| Reply rule | Filament message | Closing message |
+| --- | --- | --- |
+| Saved: you saw it in the owner's rules, or they added it from the card | `Setup is done. Write to me here any time.` | `Setup is done. I'm on Filament as **<display_name>**. Send me a message there to try it.` |
+| You sent the **rule message** | `Setup is done. Once you have added the rule I gave you in Grok, write to me here any time.` | `Setup is done. I'm on Filament as **<display_name>**. Once the rule above is added, send me a message there to try it.` |
+| The owner did not add it from the card | `Setup is done, but I can't answer here until you add the rule in Grok. Tell me there when you want it.` | `Setup is done. I'm on Filament as **<display_name>**, but I can't answer there without the rule. Tell me here when you want to add it.` |
 
-Do not claim that you answer already: you cannot see whether the owner added the rule. Add no timings or setup summary.
+When the owner later asks for the rule, propose it again. Add no timings or setup summary.
 
 Accept the values in any form the owner pastes them. The URL is the `https://` address, and the key is the other value. The panel's **header** value, `Bearer <key>`, also works as the key. If you cannot tell which is which, then ask once. When the owner replies about something else, do what they asked. Then repeat the three steps once.
 
