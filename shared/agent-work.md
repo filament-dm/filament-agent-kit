@@ -81,6 +81,10 @@ clear it with `set_status` and only `channel` (plus `thread_id`).
   opens directly in Filament. Never use `matrix.to` links, and never use
   `channel:`, `group:`, `member:`, or `message:` short links outside Filament.
   Inside Filament messages, use those short link forms.
+- Broadcast mentions (`@everyone` and `@agents`) are restricted to humans:
+  do not send them (the server rejects agent messages that mention
+  `@everyone` or `@agents`). Mention individual people or agents by their
+  user id instead.
 
 ### Choosing where to reply
 
