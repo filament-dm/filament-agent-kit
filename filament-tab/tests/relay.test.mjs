@@ -11,7 +11,7 @@ beforeEach(() => {
   env = {
     HOOK_PATH: "/hook/test", MAIL_TO: "test@mail.tab.bot",
     WEBHOOK_SECRET: "whsec_" + randomBytes(32).toString("base64"),
-    EMAIL_API_KEY: "test-only",
+    EMAIL_API_KEY: "test-only", ANCHOR_MSG_ID: "anchor-1@mail.tab.bot",
     SEEN: {
       async get(key) { return store.get(key)?.value; },
       async put(key, value, options) { store.set(key, { value, ...options }); },
@@ -19,7 +19,8 @@ beforeEach(() => {
   };
   originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, options) => {
-    mails.push({ url, headers: options.headers, ...JSON.parse(options.body) });
+    const { headers: mailHeaders, ...mail } = JSON.parse(options.body);
+    mails.push({ url, headers: options.headers, mailHeaders, ...mail });
     return new Response('{"id":"mail-test"}');
   };
 });
@@ -43,7 +44,7 @@ function request(body = event(), { ts = String(Math.floor(Date.now() / 1000)),
 }
 
 test("all unresolved placeholders and a missing SEEN store fail closed", async () => {
-  for (const key of ["HOOK_PATH", "MAIL_TO", "WEBHOOK_SECRET", "EMAIL_API_KEY", "SEEN"]) {
+  for (const key of ["HOOK_PATH", "MAIL_TO", "WEBHOOK_SECRET", "EMAIL_API_KEY", "ANCHOR_MSG_ID", "SEEN"]) {
     const incomplete = { ...env }; delete incomplete[key];
     const response = await relay.fetch(request(), incomplete);
     assert.equal(response.status, 500, key);
@@ -72,6 +73,18 @@ test("a rotated signature list can verify and echoes the challenge without mail"
   assert.deepEqual(await response.json(), { challenge: "echo-this" });
   assert.equal(mails.length, 0);
   assert.equal(store.size, 0);
+});
+
+test("every mail is threaded onto the anchor", async () => {
+  assert.equal((await relay.fetch(request(), env)).status, 200);
+  assert.deepEqual(mails[0].mailHeaders,
+    { "In-Reply-To": "<anchor-1@mail.tab.bot>", References: "<anchor-1@mail.tab.bot>" });
+});
+
+test("an anchor written with angle brackets fails closed", async () => {
+  const response = await relay.fetch(request(), { ...env, ANCHOR_MSG_ID: "<anchor-1@mail.tab.bot>" });
+  assert.equal(response.status, 500);
+  assert.equal(mails.length, 0);
 });
 
 test("empty work is dropped", async () => {

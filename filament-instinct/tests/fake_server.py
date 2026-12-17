@@ -78,6 +78,17 @@ class FakeServer:
                 if self.path.endswith('/heartbeat'):
                     self.handle_call('heartbeat', {})
                     return
+                if '/oauth/' in self.path:
+                    route = self.path.rsplit('/', 1)[-1]
+                    fields = (json.loads(data) if route == 'register'
+                              else dict(urllib.parse.parse_qsl(data.decode())))
+                    with outer.condition:
+                        outer.calls.append({'tool': route, 'args': fields})
+                        step = outer.scenarios[route].popleft()
+                    self.send_response(step.get('status', 200))
+                    self.end_headers()
+                    self.wfile.write(json.dumps(step['result']).encode())
+                    return
                 request = json.loads(data)
                 self.handle_call(request['params']['name'], request['params']['arguments'])
 

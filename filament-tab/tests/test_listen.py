@@ -590,6 +590,60 @@ class ListenTest(unittest.TestCase):
         self.assertFalse((self.state / 'wake.json').exists())
 
 
+    def peek(self):
+        result = subprocess.run([sys.executable, SCRIPT, '--peek'], capture_output=True,
+                                text=True, env=self.env, timeout=20)
+        self.assertEqual(result.stderr, '', result.stderr)
+        return result.stdout.strip(), result.returncode
+
+    def with_cursor(self):
+        self.assertEqual(self.run_script('--check', '1'), ['END'])
+        return self.state_data()['cursor']
+
+    def test_peek_idle_exits_zero_and_keeps_the_cursor(self):
+        cursor = self.with_cursor()
+        self.assertEqual(self.peek(), ('IDLE', 0))
+        self.assertEqual(self.fake.calls[-1]['args'], {'wait_seconds': 0, 'cursor': cursor, 'max_items': 1})
+        self.assertEqual(self.state_data()['cursor'], cursor)
+
+    def test_peek_finds_work_without_taking_it(self):
+        cursor = self.with_cursor()
+        self.fake.queue = [{'work': [item('e1')]}]
+        self.assertEqual(self.peek(), ('WORK', 1))
+        state = self.state_data()
+        self.assertEqual((state['cursor'], state['pending']), (cursor, None))
+        self.fake.queue = [{'work': [item('e1')]}]
+        self.assertEqual(self.run_script('--check', '1')[0], 'WORK 1')
+        self.assertEqual(self.fake.calls[-1]['args']['cursor'], cursor)
+
+    def test_peek_without_a_cursor_asks_for_a_turn_without_polling(self):
+        self.assertEqual(self.peek(), ('NO_CURSOR', 1))
+        self.assertEqual(self.fake.calls, [])
+
+    def test_peek_with_a_pending_batch_asks_for_a_turn(self):
+        self.work('e1')
+        calls = len(self.fake.calls)
+        self.assertEqual(self.peek(), ('PENDING', 1))
+        self.assertEqual(len(self.fake.calls), calls)
+
+    def test_peek_renews_an_old_wake(self):
+        self.with_cursor()
+        self.wake()
+        wake = json.loads((self.state / 'wake.json').read_text())
+        wake['refreshed_at'] = 1
+        (self.state / 'wake.json').write_text(json.dumps(wake))
+        self.assertEqual(self.peek(), ('IDLE', 0))
+        self.assertEqual(len(self.fake.event_calls), 2)
+
+    def test_peek_reports_a_failed_renewal(self):
+        self.with_cursor()
+        self.wake()
+        wake = json.loads((self.state / 'wake.json').read_text())
+        wake['refreshed_at'] = 1
+        (self.state / 'wake.json').write_text(json.dumps(wake))
+        self.fake.events = [{'error': 'invalid_secret'}]
+        self.assertEqual(self.peek(), ('WAKE_ERROR invalid_secret', 1))
+
 class RevisionTest(unittest.TestCase):
     def test_revision_matches_guide_version(self):
         guide = (Path(SCRIPT).parent / 'TAB.md').read_text()

@@ -37,7 +37,10 @@
   },
   "hark": {
     "path": "filament-hark",
-    "guide": "HARK.md"
+    "guide": "HARK.md",
+    "retired": {
+      "reason": "Hark integration does not work reliably; no replacement guide."
+    }
   },
   "tab": {
     "path": "filament-tab",

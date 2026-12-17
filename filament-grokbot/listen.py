@@ -31,7 +31,7 @@ import uuid
 
 # Kept equal to the guide version in GROKBOT.md, so listeners older than
 # 2026-11-13.1, which require it, can still update. This one never requires it.
-REVISION = '2026-12-05.1'
+REVISION = '2026-12-17.1'
 STATE = os.environ.get('FM_STATE') or os.path.dirname(os.path.abspath(__file__))
 DEFAULT_ENDPOINT = 'https://api.filament.dm/mcp/agents'
 POLL_WAIT = 60
@@ -45,6 +45,7 @@ WAKE_HOSTS = ('api2.cursor.sh',)
 WAKE_KEY = re.compile(r'[A-Za-z0-9._~+/=-]{1,512}')
 # Filament grants a subscription for up to a week; renew well before that.
 WAKE_REFRESH_AFTER = int(os.environ.get('FM_WAKE_REFRESH_AFTER', '86400'))
+UNSUPPORTED = 'unsupported'
 BACKOFF_CAP = 600
 LOG_LIMIT = 512 * 1024
 # A fresh run sees no earlier turns, so each work item carries the last few.
@@ -339,6 +340,72 @@ def rpc(method, params, timeout):
         return parse(body)
     except ValueError:
         raise Transient('invalid response body')
+
+
+def call_tool(name, raw):
+    """--call: one Filament tool call over HTTP with this agent's token.
+
+    For when Grok's connector will not load: the routine and the main chat make
+    every Filament call through this instead. Prints OK or TOOL_ERROR and the
+    tool's text, never the token. poll_work stays the listener's alone.
+    """
+    if name == 'poll_work':
+        return 'ERROR', "poll_work is the listener's; run the listener instead"
+    try:
+        args = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        return 'ERROR', 'the arguments on standard input are not JSON'
+    if not isinstance(args, dict):
+        return 'ERROR', 'the arguments must be one JSON object'
+    try:
+        reply = rpc('tools/call', {'name': name, 'arguments': args}, 60)
+    except AuthFailed as exc:
+        return 'AUTH_FAILED', str(exc)
+    except Transient as exc:
+        return 'ERROR', str(exc)
+    if not isinstance(reply, dict):
+        return 'ERROR', 'invalid response body'
+    if 'error' in reply:
+        error = reply['error'] if isinstance(reply['error'], dict) else {}
+        return 'TOOL_ERROR', str(error.get('message') or 'RPC error')
+    result = reply.get('result')
+    if not isinstance(result, dict):
+        return 'ERROR', 'invalid response body'
+    content = result.get('content') if isinstance(result.get('content'), list) else []
+    text = '\n'.join(part.get('text', '') for part in content if isinstance(part, dict) and part.get('type') == 'text')
+    return ('TOOL_ERROR' if result.get('isError') else 'OK'), text
+
+
+def list_tools(name):
+    """--tools: every Filament tool with its arguments, or one tool in full.
+
+    Without a connector, Grok shows the model no Filament tool list; this does.
+    """
+    try:
+        reply = rpc('tools/list', {}, 60)
+    except AuthFailed as exc:
+        return 'AUTH_FAILED', str(exc)
+    except Transient as exc:
+        return 'ERROR', str(exc)
+    result = reply.get('result') if isinstance(reply, dict) else None
+    tools = result.get('tools') if isinstance(result, dict) else None
+    if not isinstance(tools, list):
+        return 'ERROR', 'invalid response body'
+    tools = [tool for tool in tools if isinstance(tool, dict) and tool.get('name') != 'poll_work']
+    if name:
+        for tool in tools:
+            if tool.get('name') == name:
+                return 'OK', json.dumps(tool, indent=2, ensure_ascii=False)
+        return 'ERROR', 'no tool named %s; --tools lists them' % name
+    lines = []
+    for tool in tools:
+        schema = tool.get('inputSchema') or {}
+        required = list(schema.get('required') or [])
+        optional = [arg + '?' for arg in schema.get('properties') or {} if arg not in required]
+        about = ' '.join(str(tool.get('description') or '').split())
+        lines.append('%s(%s): %s' % (tool.get('name'), ', '.join(required + optional),
+                                     about.split('. ')[0].rstrip('.')))
+    return 'OK', '\n'.join(lines)
 
 
 def poll(cursor, acks, wait, timeout):
@@ -688,15 +755,25 @@ def load_wake():
         return None
     try:
         wake = json.loads(raw)
-        if isinstance(wake, dict) and isinstance(wake.get('url'), str) and isinstance(wake.get('key'), str):
-            return wake
+        if isinstance(wake, dict) and isinstance(wake.get('url'), str):
+            if isinstance(wake.get('key'), str):
+                return wake
+            # Registered once a run sees the key in its environment.
+            if wake.get('pending') and isinstance(wake.get('key_env'), str):
+                return wake
     except ValueError:
         pass
     raise StateError('invalid wake.json; run --wake again')
 
 
+def save_wake(wake):
+    write('wake.json', json.dumps(wake, separators=(',', ':')))
+
+
 def subscribe(wake):
-    """Register or renew Filament's wake; returns (refresh_before, error)."""
+    """Older servers: an MCP Events subscription that lapses unless renewed.
+
+    Returns (refresh_before, error)."""
     params = {'name': 'work.available', 'arguments': {}, 'ttlMs': None,
               'delivery': {'mode': 'webhook', 'url': wake['url'], 'bearer': wake['key'],
                            # Every POST starts a run; the run takes its work from poll_work.
@@ -717,41 +794,148 @@ def subscribe(wake):
     return result['refreshBefore'], None
 
 
+def register(wake):
+    """A webhook that lasts until it is deleted or this connection is revoked.
+
+    Registering the same URL again updates it, so this also renews, re-keys
+    and moves an older events subscription over. Returns (webhook_id, error);
+    the error is UNSUPPORTED when the server has no such tool."""
+    args = {'url': wake['url'], 'bearer': wake['key'], 'payload': 'nudge'}
+    try:
+        reply = rpc('tools/call', {'name': 'register_wake_webhook', 'arguments': args}, 30)
+    except (AuthFailed, Transient) as exc:
+        return None, str(exc)
+    if not isinstance(reply, dict):
+        return None, 'invalid response body'
+    error = reply.get('error')
+    if isinstance(error, dict):
+        message = str(error.get('message') or 'refused')
+        return None, UNSUPPORTED if message.startswith('Unknown tool') else message
+    result = reply.get('result')
+    if not isinstance(result, dict):
+        return None, 'invalid response body'
+    content = result.get('content') if isinstance(result.get('content'), list) else []
+    text = '\n'.join(part.get('text', '') for part in content if isinstance(part, dict) and part.get('type') == 'text')
+    if result.get('isError'):
+        return None, text or 'refused'
+    try:
+        webhook_id = json.loads(text)['webhook_id']
+    except (ValueError, KeyError, TypeError):
+        return None, 'invalid response body'
+    if not isinstance(webhook_id, str):
+        return None, 'invalid response body'
+    return webhook_id, None
+
+
+def connect(wake):
+    """Register the wake, falling back to an events subscription; updates wake."""
+    webhook_id, error = register(wake)
+    if error == UNSUPPORTED:
+        wake.pop('webhook_id', None)
+        refresh_before, error = subscribe(wake)
+        if error:
+            return error
+        wake['refresh_before'] = refresh_before
+    elif error:
+        return error
+    else:
+        wake.update(webhook_id=webhook_id, refresh_before=None)
+    wake.pop('pending', None)
+    wake.update(refreshed_at=time.time(), error=None)
+    since = wake.pop('pending_since', None)
+    if since:
+        # How long Grok took to fill the key's variable, at most.
+        wake['key_wait_seconds'] = round(time.time() - since)
+    return None
+
+
+def env_key(wake):
+    """The key in the environment variable the wake names, or None."""
+    name = wake.get('key_env')
+    if not name:
+        return None
+    # Grok names the secret in lowercase and exports it in uppercase.
+    key = clean_key(os.environ.get(name) or os.environ.get(name.upper()) or '')
+    return key if WAKE_KEY.fullmatch(key) else None
+
+
+def clean_key(key):
+    # The routine panel also offers the key as a header value.
+    return re.sub(r'^(?:Authorization:\s*)?Bearer\s+', '', key.strip(), flags=re.I)
+
+
 def renew_wake():
-    """Best effort: a failed renewal leaves the backstop schedule working."""
+    """Best effort, once a day: renews, finishes a pending wake, takes a
+    rotated key, and moves an older events subscription to a lasting webhook."""
     try:
         wake = load_wake()
     except StateError as exc:
         event('WAKE_RENEW_FAILED', reason=str(exc))
         return
-    if wake is None or time.time() - (wake.get('refreshed_at') or 0) < WAKE_REFRESH_AFTER:
+    if wake is None:
         return
-    refresh_before, error = subscribe(wake)
+    key = env_key(wake)
+    if wake.get('pending'):
+        if key is None:
+            return
+        wake['key'] = key
+    elif key is not None and key != wake['key']:
+        wake['key'] = key
+    elif time.time() - (wake.get('refreshed_at') or 0) < WAKE_REFRESH_AFTER:
+        # An events subscription moves to a lasting webhook on the first run
+        # that can; one on a server without that tool waits for its renewal.
+        if wake.get('webhook_id') or wake.get('tried_at'):
+            return
+    error = connect(wake)
     if error:
         wake['error'] = error
         event('WAKE_RENEW_FAILED', reason=error)
-    else:
-        wake.update(refreshed_at=time.time(), refresh_before=refresh_before, error=None)
-    write('wake.json', json.dumps(wake, separators=(',', ':')))
+    elif not wake.get('webhook_id'):
+        wake['tried_at'] = time.time()
+    save_wake(wake)
+
+
+def pending_since(wake):
+    """When this same wake first had to wait for its key, or None."""
+    try:
+        saved = load_wake() or {}
+    except StateError:
+        saved = {}
+    if saved.get('pending') and (saved.get('url'), saved.get('key_env')) == (wake['url'], wake['key_env']):
+        return saved.get('pending_since')
+    return None
 
 
 def set_wake():
     url = sys.stdin.readline().strip()
-    key = sys.stdin.readline().strip()
-    # The routine panel also offers the key as a header value.
-    key = re.sub(r'^(?:Authorization:\s*)?Bearer\s+', '', key, flags=re.I)
+    line = sys.stdin.readline().strip()
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != 'https' or parts.hostname not in WAKE_HOSTS or not parts.path.strip('/'):
         return 'WAKE_FAILED', 'the URL must be the routine webhook URL on ' + ', '.join(WAKE_HOSTS)
-    if not WAKE_KEY.fullmatch(key):
-        return 'WAKE_FAILED', 'the key must be the routine webhook key'
-    wake = {'url': url, 'key': key}
-    refresh_before, error = subscribe(wake)
+    named = re.fullmatch(r'env:([A-Za-z_][A-Za-z0-9_]{0,127})', line)
+    wake = {'url': url}
+    if named:
+        wake['key_env'] = named.group(1)
+        key = env_key(wake)
+        if key is None:
+            # Grok fills the variable a little later; a new --wake, or any later run, finishes this.
+            wake.update(pending=True, pending_since=pending_since(wake) or time.time(), error=None)
+            save_wake(wake)
+            event('WAKE_PENDING', waited_seconds=round(time.time() - wake['pending_since']))
+            return 'WAKE_PENDING', named.group(1)
+        wake['pending_since'] = pending_since(wake)
+    else:
+        key = clean_key(line)
+        if not WAKE_KEY.fullmatch(key):
+            return 'WAKE_FAILED', 'the key must be the routine webhook key'
+    wake['key'] = key
+    error = connect(wake)
     if error:
+        event('WAKE_FAILED', reason=error)
         return 'WAKE_FAILED', error
-    wake.update(refreshed_at=time.time(), refresh_before=refresh_before, error=None)
-    write('wake.json', json.dumps(wake, separators=(',', ':')))
-    return 'WAKE_SET', refresh_before
+    save_wake(wake)
+    event('WAKE_SET', key_wait_seconds=wake.get('key_wait_seconds'))
+    return 'WAKE_SET', wake.get('refresh_before') or 'until disconnected'
 
 
 def clear_wake():
@@ -759,10 +943,13 @@ def clear_wake():
     if wake is None:
         return 'WAKE_OFF', None
     try:
-        rpc('events/unsubscribe', {'name': 'work.available', 'arguments': {},
-                                   'delivery': {'mode': 'webhook', 'url': wake['url']}}, 30)
+        if wake.get('webhook_id'):
+            rpc('tools/call', {'name': 'delete_wake_webhook',
+                               'arguments': {'webhook_id': wake['webhook_id']}}, 30)
+        elif not wake.get('pending'):
+            rpc('events/unsubscribe', {'name': 'work.available', 'arguments': {},
+                                       'delivery': {'mode': 'webhook', 'url': wake['url']}}, 30)
     except (AuthFailed, Transient) as exc:
-        # The subscription still lapses within a week without renewal.
         event('WAKE_OFF_FAILED', reason=str(exc))
     os.unlink(path('wake.json'))
     return 'WAKE_OFF', None
@@ -775,8 +962,11 @@ def wake_summary():
         return {'configured': False, 'error': str(exc)}
     if wake is None:
         return {'configured': False}
-    return {'configured': True, 'host': urllib.parse.urlsplit(wake['url']).hostname,
+    kind = 'pending' if wake.get('pending') else 'webhook' if wake.get('webhook_id') else 'events'
+    return {'configured': True, 'kind': kind, 'host': urllib.parse.urlsplit(wake['url']).hostname,
+            'key_from': 'environment' if wake.get('key_env') else 'pasted',
             'refreshed_at': wake.get('refreshed_at'), 'refresh_before': wake.get('refresh_before'),
+            'pending_since': wake.get('pending_since'), 'key_wait_seconds': wake.get('key_wait_seconds'),
             'error': wake.get('error')}
 
 
@@ -942,10 +1132,14 @@ def main():
     operations.add_argument('--resume', metavar='BATCH_ID', help='recover saved work only after verifying its prior owner ended')
     operations.add_argument('--again', metavar='SESSION_ID', help='continue this session after AGAIN')
     operations.add_argument('--wake', action='store_true',
-                            help='register the routine webhook URL and key, read from stdin, as Filament\'s wake')
+                            help='register the routine webhook URL and key (or env:NAME), read from stdin, as Filament\'s wake')
     operations.add_argument('--wake-off', action='store_true', help='stop Filament\'s webhook wake')
     operations.add_argument('--update', action='store_true',
                             help='install and report the guide version Filament released; prints one line')
+    operations.add_argument('--call', metavar='TOOL',
+                            help='call one Filament tool over HTTP with this agent\'s token; JSON arguments on stdin')
+    operations.add_argument('--tools', metavar='TOOL', nargs='?', const='',
+                            help='list the Filament tools with their arguments, or describe one in full')
     operations.add_argument('--check-state', action='store_true',
                             help='read-only: whether this version can read the saved state')
     parser.add_argument('--endpoint', help='store a non-default endpoint with --token')
@@ -986,6 +1180,17 @@ def main():
         return
     if not read('token'):
         print('ERROR no token; run with --token first')
+        return
+    if args.call:
+        result, body = call_tool(args.call, sys.stdin.read())
+        print(result)
+        if body:
+            print(body)
+        return
+    if args.tools is not None:
+        result, body = list_tools(args.tools)
+        print(result)
+        print(body)
         return
     if args.wake or args.wake_off:
         try:
