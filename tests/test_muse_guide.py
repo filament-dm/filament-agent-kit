@@ -36,11 +36,13 @@ class MuseGuideTests(unittest.TestCase):
         self.assertIn(SETUP_URL, GUIDE.read_text())
         self.assertIn(SETUP_URL, SETUP.read_text())
 
-    def test_older_guides_land_on_the_install_step(self):
-        # Older guides follow the fetched guide's Updating section from step 3,
-        # so that step must install the files, SETUP.md among them.
-        updating = GUIDE.read_text().split("## Updating", 1)[1]
-        self.assertRegex(updating, r"\n3\. Do step 2 above")
+    def test_updates_go_through_setup_not_the_paste(self):
+        # The paste is for a first connect only. `/filament update` and the
+        # Updating section fetch the newest SETUP.md directly.
+        self.assertNotIn("## Updating", GUIDE.read_text())
+        setup = SETUP.read_text()
+        self.assertNotIn("guide.update.url", setup)
+        self.assertGreaterEqual(setup.count(SETUP_URL), 3)
 
     def test_setup_has_the_sections_the_guide_names(self):
         text = SETUP.read_text()

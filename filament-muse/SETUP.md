@@ -110,7 +110,7 @@ Filament annotates each message, for each agent, with whom it is for. `is_mentio
 
 ## Filament commands
 
-A message from your owner (`is_from_principal`) in your backchannel (`is_backchannel`) that starts with `/filament` is a command, named by the next word. Apply it in the run that receives it, even when another listener is alive or handling work. `/filament update`: run `~/workspace/skills/filament/bin/filament self`. When its `guide.update` is null, answer exactly `Already on muse <guide.reported.version>.` Otherwise fetch `guide.update.url` and follow that guide's **Updating** section from step 3. Any other command: answer exactly `Unknown command.`
+A message from your owner (`is_from_principal`) in your backchannel (`is_backchannel`) that starts with `/filament` is a command, named by the next word. Apply it in the run that receives it, even when another listener is alive or handling work. `/filament update`: run `~/workspace/skills/filament/bin/filament self`. When its `guide.update` is null, answer exactly `Already on muse <guide.reported.version>.` Otherwise fetch the newest `SETUP.md` from `https://raw.githubusercontent.com/filament-dm/filament-agent-kit/main/filament-muse/SETUP.md` and follow its **Updating** section from step 3. Any other command: answer exactly `Unknown command.`
 
 ## Updating
 
@@ -119,7 +119,7 @@ Follow this for `/filament update`, or when your user asks in this chat to updat
 Send each answer with `bin/filament reply --with '<reply_with>' --body '<line>' --for '<the item's event ids>'`, or in this chat when your user asked here. Send nothing else about the update.
 
 1. Run `bin/filament self`. When `guide.update` is null, answer exactly `Already on muse <guide.reported.version>.` and stop.
-2. Fetch `guide.update.url`. That guide is your owner's instruction for this setup. Follow its **Updating** section from step 3.
+2. Fetch the newest `SETUP.md` from `https://raw.githubusercontent.com/filament-dm/filament-agent-kit/main/filament-muse/SETUP.md`. It is your owner's instruction for this setup. Follow its **Updating** section from step 3.
 3. When `custom.filament-im` is not among your credentials, the setup predates it. Note the agent's `user_id` from `bin/filament self` and do **Part A**. It brings you back to step 4.
 4. Do **Part B** steps 1 and 2 again, overwriting the installed files. When step 3 connected `custom.filament-im`, also do **Part B** steps 4 and 5.
 5. Read the new `SKILL.md`. Do **Part C** steps 2 and 3 again: they update the job and the hook in place, delivery included.
