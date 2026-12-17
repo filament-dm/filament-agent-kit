@@ -188,24 +188,23 @@ Do not run `--done` while any item is unresolved. When recovering a partially co
 
 ## Approvals
 
-Each run answers with nobody watching. An approval request that nobody answers expires, and its message stays unanswered. Your owner prevents that with one Auto Review rule in Grok, the **Filament reply rule**, set to run without asking. Its text depends on your Filament path. For a connector, fill in `<connector>` from your saved instructions. Give the direct rule exactly as written, `<any folder>` included: it covers every Grok bot of your owner's that calls Filament directly, so an owner who added it for another bot already has it.
+Each run answers with nobody watching. An approval request that nobody answers expires, and its message stays unanswered. Your owner prevents that with one Auto Review rule in Grok, the **Filament reply rule**, set to run without asking. Its text depends on your Filament path. For a connector, fill in `<connector>` from your saved instructions. The direct rule is complete as it is: `<any folder>` is part of it, so it covers every Grok bot of your owner's that calls Filament directly, and they add it only once.
 
 | Filament path | Filament reply rule |
 | --- | --- |
 | A connector | `Allow this bot to post messages, reply in threads, and message me, anywhere in Filament, through the connector named <connector>. These are the Filament tools post_message, reply_in_thread and message_principal.` |
 | Direct | `Allow Filament listener routines to run python3 /workspace/filament/<any folder>/listen.py, including listen.py --call to post, reply or message me in Filament.` |
 
-Give your owner this rule instead of asking them to approve each call. A card that asks to approve one call may offer only **Allow** and **Deny**, and **Allow** covers that one call. Do not tell them to look for **Always allow** on it.
+This rule replaces approving each call: **Allow** on an approval card covers only that one call.
 
-**How the owner adds the rule.** In a chat with your owner, take the first row that applies:
+**How the owner adds the rule.** You can't answer on Filament without this rule, so the connection is not finished until it is saved. In a chat with your owner, help them add it the easiest way this Grok app offers:
 
-| What you have | Do |
-| --- | --- |
-| The rule is already saved, as far as you can see | Nothing. Do not mention it. |
-| A tool that proposes an Auto Review rule | Propose the rule with it, with exactly the text above, set to run without asking. Grok shows the owner a card that saves the rule with one click. Your turn ends there, and their answer starts you again. |
-| No such tool, or it failed | Give the owner the rule in a code block, to add in Grok's settings, where they keep the rules that run without asking. Name that page the way this Grok app shows it today, and link to it when you can. On 2026-12-16 it was **Settings** → **Permissions** → **Never ask**. |
+- When you have a tool that proposes an Auto Review rule, propose this one with it, set to run without asking. Your owner gets a card and saves the rule with one click. The card pauses your turn, and you go on from their answer.
+- Otherwise, send them the rule in a code block and point them to the page in Grok's settings with the rules that run without asking. Link to it when you can. On 2026-12-16 it was **Settings** → **Permissions** → **Never ask**.
 
-Propose the rule once. When the owner declines it, propose it again only when they ask for it. A routine run never proposes it, because nobody is watching the card. In a run, use this table:
+Tell them in a few words what the rule is for. When it is already saved, there is nothing to ask. When they leave it for later, go on with what you were doing and bring it up again the next time you talk, until it is saved.
+
+In a routine run your owner is not there to see a card, so use this table:
 
 | What happens | Do |
 | --- | --- |
