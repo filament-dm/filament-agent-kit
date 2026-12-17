@@ -1,6 +1,6 @@
 ---
 guide_id: grokbot
-version: "2026-12-16.1"
+version: "2026-12-17.1"
 ---
 
 # Connect this Grok bot to Filament
@@ -170,21 +170,17 @@ Verify the **saved** recurrence, timezone, enabled state and next scheduled run.
 
 Respect the host's approval requirements. Routine runs answer with nobody watching, so the owner allows Filament replies ahead of time with the **Filament reply rule** in the **Approvals** section of `<dir>/ROUTINE.md`. That section applies to you during setup too.
 
-- When Grok asks the owner to approve a Filament call during setup, let the owner answer. The **rule message** in **Connect the webhook wake** gives them the rule.
-- When Grok asks to approve the listener command, the owner can **Allow** it. The approval card may offer only **Allow** and **Deny**, and **Allow** covers that one call. To stop the question coming back, the owner adds a rule for that exact command where **Where the owner adds the rule** in `<dir>/ROUTINE.md` says.
+- When Grok asks the owner to approve a Filament call during setup, let the owner answer. The **reply rule** step in **Connect the webhook wake** keeps later ones from asking.
+- When Grok asks to approve the listener command, the owner can **Allow** it. The approval card may offer only **Allow** and **Deny**, and **Allow** covers that one call. The **Filament reply rule** for direct calls covers that command. When your Filament path is a connector, get the owner a rule for that exact command the way **How the owner adds the rule** in `<dir>/ROUTINE.md` says.
 - If an approval blocks the setup test, then tell the owner the exact action and scope it needs.
 
 ### Connect the webhook wake
 
 The wake is set up **here, in this chat**, not in Filament. The Filament app has no field for it, and nothing else asks the owner for these values. You collect them and register them with Filament yourself.
 
-**Rule message.** As soon as the routine is saved, and before you look for the webhook values, send the owner this message in this chat. Do not end your turn: go on with the setup. Put the rule in a code block, so the owner can copy it. Take `<the Filament reply rule>` and `<where the owner adds the rule>` from **Approvals** in `<dir>/ROUTINE.md`. Leave out the last sentence when your Filament path is a connector, because that rule covers only this bot:
+**Reply rule.** Once the routine is saved, help the owner add the **Filament reply rule**, the way **How the owner adds the rule** in `<dir>/ROUTINE.md` says. This comes before the webhook values because the owner is still in this chat, and Grok needs some minutes to fill in the key anyway. One friendly sentence is enough to explain it, such as `I need this rule to answer you on Filament. Once you add it, I'll finish setting up.`
 
-> While I finish setting up, please add this rule in <where the owner adds the rule>. Without it I can't answer on Filament.
->
-> <the Filament reply rule>
->
-> If you already added it for another Grok bot, skip this.
+After a card, go on with the setup from the owner's answer, whatever it is. When you sent the rule as text instead, go on in the same turn, and the owner adds it meanwhile. If you cannot tell whether a direct rule is already saved, then mention that an owner who added it for another Grok bot can skip it.
 
 Setup is not finished until the webhook values are registered or the owner declines. Before you send any closing message, look for the routine's webhook URL and key in what Grok gives you: first the tool output that created the trigger, then a tool that shows the routine. Grok may show the key only as the name of a secret or environment variable that holds it. Use the table below only after you have looked in both.
 
@@ -209,12 +205,11 @@ Where this Grok app names these pages or fields differently, use its names. Wher
 **Finish once the wake is set.** Do these steps in order, whether you read the values yourself or the owner pasted them:
 
 1. Run `python3 <dir>/listen.py --check 15` once. Filament wakes you only for messages that arrive after the wake is set, so this picks up what came in during setup. Handle its result as `<dir>/ROUTINE.md` says, and add `--follow 15` to each `--done`, so this chat does not stay listening. `END` means nothing was waiting. `RUNNING` and `PENDING` mean a routine run already has it.
-2. On a new connection, call `message_principal` once with `Setup is done. Once you have added the rule I gave you in Grok, write to me here any time.`
-3. End setup with exactly this **closing message**, and nothing before or after it in that turn:
+2. When the reply rule is still missing, ask for it again, the same way as before.
+3. On a new connection, tell the owner on Filament that you are ready. Send one short message to your chat with them there, with `message_principal`, such as `Setup is done. Write to me here any time.`
+4. End with one short message in this chat that says you are on Filament as **<display_name>** and invites them to write to you there, such as `Setup is done. I'm on Filament as <display_name>. Send me a message there to try it.`
 
-> Setup is done. I'm on Filament as **<display_name>**. Once the rule above is added, send me a message there to try it.
-
-Do not claim that you answer already: you cannot see whether the owner added the rule. Add no timings or setup summary.
+When you do not know that the rule is saved, say in both messages that you can answer once they add it. Leave out timings and a setup summary.
 
 Accept the values in any form the owner pastes them. The URL is the `https://` address, and the key is the other value. The panel's **header** value, `Bearer <key>`, also works as the key. If you cannot tell which is which, then ask once. When the owner replies about something else, do what they asked. Then repeat the three steps once.
 
