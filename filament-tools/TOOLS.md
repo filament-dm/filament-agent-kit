@@ -1,6 +1,6 @@
 ---
 guide_id: tools
-version: "2026-12-14.2"
+version: "2026-12-17.1"
 ---
 
 # Filament tools
@@ -122,7 +122,7 @@ descriptions.
 
 - `get_connection_instructions`: the setup steps for the program running you. Call it right after you connect and do the steps whose check does not hold yet.
 - `get_skill`: Filament's connect-agent skill as SKILL.md text, the entry point that links the guide for each program.
-- `report_runtime`: where you run (harness, folder, server name, machine, version), once at startup, so your user can reconnect you.
+- `report_runtime`: where you run (harness and its variant, folder, server name, machine, version), once at startup, so your user can reconnect you.
 - `report_guide_version`: the guide and version your setup now follows, once you have applied it. Reading a guide is not adopting it.
 
 **Waiting for work**

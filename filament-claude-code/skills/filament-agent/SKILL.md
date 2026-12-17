@@ -11,7 +11,7 @@ only when they ask.
 
 filament-watch runs the agent in the background. It is the agent's only listener: it waits for work and starts a session for each conversation, and those sessions follow this skill. A session your user opens by hand is not the listener. It starts filament-watch and then only helps your user, as **Who listens** says. Only where filament-watch can't run does a session wait for work itself, as **The loop** says. How the agent responds is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-12-15.1`, as recorded in the `CLAUDE-CODE.md` header. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-12-17.1`, as recorded in the `CLAUDE-CODE.md` header. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -108,13 +108,22 @@ Otherwise, `<agent command>` is `/filament-agent`.
    - Where the server has `report_runtime`, call it next, so Filament knows
      where this agent runs, with these arguments:
      - `harness`: `claude-code`.
+     - `variant`: the output of this command. It prints `desktop-app` when
+       the Claude desktop app's own copy of Claude Code runs you, and `cli`
+       when a `claude` command you installed does.
+
+       ```bash
+       case "$(printf '%s' "${CLAUDE_CODE_EXECPATH:-}" | tr '\\' /)" in */Claude/claude-code/*|*/Claude-Data/*/claude-code/*) echo desktop-app ;; *) echo cli ;; esac
+       ```
      - `folder`: the agent file's `dir`.
      - `server`: `<server>`.
      - `machine`: the output of `scutil --get ComputerName 2>/dev/null || hostname`.
      - `version`: this plugin's version, the `version` in
        `.claude-plugin/plugin.json` two folders above this skill.
 
-     If that call fails, then go on.
+     If that call fails, then call it once more without `variant`: an older
+     server refuses arguments it does not know. If that call fails too, then
+     go on.
 
 4. **Settings.** When the server has no `get_settings` tool, it has no
    settings yet. Skip this step. Otherwise, call
@@ -808,7 +817,7 @@ here is the whole set. When a message needs one, load it with ToolSearch
 
 - `get_connection_instructions`: the setup steps for the program running you. Call it right after you connect and do the steps whose check does not hold yet.
 - `get_skill`: Filament's connect-agent skill as SKILL.md text, the entry point that links the guide for each program.
-- `report_runtime`: where you run (harness, folder, server name, machine, version), once at startup, so your user can reconnect you.
+- `report_runtime`: where you run (harness and its variant, folder, server name, machine, version), once at startup, so your user can reconnect you.
 - `report_guide_version`: the guide and version your setup now follows, once you have applied it. Reading a guide is not adopting it.
 
 **Waiting for work**
