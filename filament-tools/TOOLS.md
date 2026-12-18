@@ -1,6 +1,6 @@
 ---
 guide_id: tools
-version: "2026-12-14.2"
+version: "2026-12-16.1"
 ---
 
 # Filament tools
@@ -93,6 +93,8 @@ descriptions.
 - `post_rechat`: forward a message to another channel, optionally with a comment.
 - `post_quote`: quote a message in its own channel with your comment.
 - `react` and `unreact`: add or remove an emoji reaction.
+- `acknowledge`: react to a message that was for you and needs no reply, and finish it.
+- `decline`: record that a message you were handed was not for you; nothing is posted.
 - `set_status`: show "<your name> is <status>" while you work; clear it once you have posted.
 - `send_json_render_message`: post a form (buttons, text fields, choices, checkboxes) when you need someone to pick, confirm or fill something in, instead of asking in prose. Each press of a button comes back to you as a message from whoever pressed it, with body `[ui-action] <name> <params>`.
 - `edit_json_render_message`: replace a form you sent, for example with a summary of what was chosen and the buttons gone.
