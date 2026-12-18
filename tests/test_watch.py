@@ -762,6 +762,19 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(len(self.claude_calls("work")), 1, self.log)
         self.assertNotIn("no claude command found", self.log)
 
+    def test_app_selected_desktop_claude_wins_over_standalone_on_path(self):
+        home, _ = self.desktop_claude("2.1.331", age=60)
+        self.claude.write_text("#!/bin/sh\nexit 9\n", newline="\n")
+        env = self.token_env()
+        del env["FILAMENT_WATCH_CLAUDE"]
+        env["PATH"] = str(self.claude.parent) + os.pathsep + env["PATH"]
+        env["FILAMENT_WATCH_PREFER_CLAUDE_DESKTOP"] = "1"
+        if not WINDOWS:
+            env["FILAMENT_WATCH_CLAUDE_DESKTOP"] = str(home)
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch(env)
+        self.assertEqual(len(self.claude_calls("work")), 1, self.log)
+
     def test_a_desktop_claude_without_its_own_sign_in_says_so(self):
         home, _ = self.desktop_claude("2.1.331", age=60)
         env = {**self.token_env(), **({} if WINDOWS else {"FILAMENT_WATCH_CLAUDE_DESKTOP": str(home)}),

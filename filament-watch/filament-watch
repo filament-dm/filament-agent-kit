@@ -452,9 +452,12 @@ read_config() {
   command -v "$ENGINE" >/dev/null 2>&1 || read_login_path
   CLAUDE_BIN=${FILAMENT_WATCH_CLAUDE:-$(cli_bin claude)}
   CLAUDE_IN_APP=""
-  if [ -z "$CLAUDE_BIN" ]; then
-    CLAUDE_BIN=$(desktop_claude || true)
-    [ -n "$CLAUDE_BIN" ] && CLAUDE_IN_APP=1
+  if [ -z "$CLAUDE_BIN" ] || { [ -z "${FILAMENT_WATCH_CLAUDE:-}" ] && [ "${FILAMENT_WATCH_PREFER_CLAUDE_DESKTOP:-}" = 1 ]; }; then
+    local desktop
+    if desktop=$(desktop_claude); then
+      CLAUDE_BIN=$desktop
+      CLAUDE_IN_APP=1
+    fi
   fi
   CODEX_BIN=${FILAMENT_WATCH_CODEX:-$(cli_bin codex)}
   cli_on_path "$(engine_bin)"

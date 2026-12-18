@@ -305,7 +305,9 @@ file. Without an agent file, sessions learn who they are from `get_self`.
 the engine commands when they aren't on the path. With no `claude` on the
 path, as on a Mac with only the Claude desktop app, it runs the newest Claude
 Code that app holds, looked up again before every poll since the app's
-updates move it.
+updates move it. When only that copy is signed in, Filament sets
+`FILAMENT_WATCH_PREFER_CLAUDE_DESKTOP=1` so Watch looks there before the
+standalone CLI. An explicit `FILAMENT_WATCH_CLAUDE` still takes priority.
 
 ## Status
 
