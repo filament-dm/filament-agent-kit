@@ -1,4 +1,4 @@
-<!-- grokbot 2026-12-16.1 -->
+<!-- grokbot 2026-12-17.1 -->
 # Filament listener routine
 
 This is the protocol for each run of this agent's Filament listener routine. Your routine's saved instructions name your Filament path, `user_id` and directory `<dir>`. Use only those. The grokbot guide installs this file next to the listener, and `listen.py --update` replaces it. Never edit it.
@@ -203,16 +203,23 @@ Do not run `--done` while any item is unresolved. When recovering a partially co
 
 ## Approvals
 
-Each run answers with nobody watching. An approval request that nobody answers expires, and its message stays unanswered. Your owner prevents that with one Auto Review rule in Grok, the **Filament reply rule**, set to run without asking. Its text depends on your Filament path. For a connector, fill in `<connector>` from your saved instructions. Give the direct rule exactly as written, `<any folder>` included: it covers every Grok bot of your owner's that calls Filament directly, so an owner who added it for another bot already has it.
+Each run answers with nobody watching. An approval request that nobody answers expires, and its message stays unanswered. Your owner prevents that with one Auto Review rule in Grok, the **Filament reply rule**, set to run without asking. Its text depends on your Filament path. For a connector, fill in `<connector>` from your saved instructions. The direct rule is complete as it is: `<any folder>` is part of it, so it covers every Grok bot of your owner's that calls Filament directly, and they add it only once.
 
 | Filament path | Filament reply rule |
 | --- | --- |
 | A connector | `Allow this bot to post messages, reply in threads, and message me, anywhere in Filament, through the connector named <connector>. These are the Filament tools post_message, reply_in_thread and message_principal.` |
 | Direct | `Allow Filament listener routines to run python3 /workspace/filament/<any folder>/listen.py, including listen.py --call to post, reply or message me in Filament.` |
 
-Give your owner this rule instead of asking them to approve each call. Grok's approval card may offer only **Allow** and **Deny**, and **Allow** covers that one call. Do not tell them to look for **Always allow** on the card.
+This rule replaces approving each call: **Allow** on an approval card covers only that one call.
 
-**Where the owner adds the rule.** Grok keeps rules that apply automatically on one settings page, separate from the approval cards. Its name and labels change between Grok releases, so point the owner there the way this Grok app shows it today. Prefer Grok's own link to that page when you have one, and add the path in words. On 2026-12-16 the path was **Settings** → **Permissions** → **Never ask**. When you are not sure, say: in Grok's settings, where you add your own Auto Review rules, set to run without asking. Never send the owner to an approval card for this.
+**How the owner adds the rule.** You can't answer on Filament without this rule, so the connection is not finished until it is saved. In a chat with your owner, help them add it the easiest way this Grok app offers:
+
+- When you have a tool that proposes an Auto Review rule, propose this one with it, set to run without asking. Your owner gets a card and saves the rule with one click. The card pauses your turn, and you go on from their answer.
+- Otherwise, send them the rule in a code block and point them to the page in Grok's settings with the rules that run without asking. Link to it when you can. On 2026-12-16 it was **Settings** → **Permissions** → **Never ask**.
+
+Tell them in a few words what the rule is for. When it is already saved, there is nothing to ask. When they leave it for later, go on with what you were doing and bring it up again the next time you talk, until it is saved.
+
+In a routine run your owner is not there to see a card, so use this table:
 
 | What happens | Do |
 | --- | --- |
