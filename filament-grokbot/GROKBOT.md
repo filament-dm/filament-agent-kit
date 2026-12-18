@@ -1,6 +1,6 @@
 ---
 guide_id: grokbot
-version: "2026-12-17.1"
+version: "2026-12-17.2"
 ---
 
 # Connect this Grok bot to Filament
