@@ -6,6 +6,7 @@ and answers like Claude Code: a stream-json tool result for a fetch session,
 DELIVERED for a steering dispatcher, a JSON result for a work session.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -179,6 +180,13 @@ if prompt.startswith(("/filament:filament-agent ", "/filament-agent ")):
     name_file = Path(".filament-agent-name")
     slug = prompt.split(" ", 1)[1].strip()
     home_file = Path(os.environ["FILAMENT_AGENTS_DIR"], slug, "filament-agent.md")
+    if os.environ.get("FAKE_FIRST_RUN_SECONDS"):
+        # Streams its first events, then takes a while, as a real one does.
+        print(json.dumps({"type": "system", "subtype": "init"}), flush=True)
+        for tool in os.environ.get("FAKE_FIRST_RUN_TOOLS", "get_self").split(","):
+            print(json.dumps({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "name": f"mcp__filament-{slug}__{tool}"}]}}), flush=True)
+        time.sleep(float(os.environ["FAKE_FIRST_RUN_SECONDS"]))
     if os.environ.get("FAKE_FIRST_RUN") == "fail":
         pass
     elif os.environ.get("FAKE_FIRST_RUN") == "flat":
@@ -233,12 +241,12 @@ with open(fake / "pi.jsonl", "a") as f:
                         "agent_dir": os.environ.get("PI_CODING_AGENT_DIR"),
                         "listener_id": os.environ.get("FILAMENT_WATCH_LISTENER_ID"),
                         "marker": json.loads(marker.read_text()) if marker.exists() else None}) + "\n")
-if os.environ.get("FAKE_PI_EXIT"):
-    sys.exit(1)
 if os.environ.get("FAKE_PI_REFUSED"):
     paused = Path(os.environ["PI_CODING_AGENT_DIR"], "filament")
     paused.mkdir(parents=True, exist_ok=True)
     (paused / "paused.json").write_text(json.dumps({"reason": "credential rejected", "at": 1}))
+if os.environ.get("FAKE_PI_EXIT"):
+    sys.exit(1)
 sys.stdin.read()
 (fake / "pi-eof").write_text("")
 '''
@@ -264,15 +272,20 @@ with open(os.path.join(os.environ["FAKE_DIR"], "codex-mcp.jsonl"), "a") as f:
 
 
 FAKE_LAUNCHCTL = r'''#!/usr/bin/env python3
-import os, plistlib, subprocess, sys
+import json, os, plistlib, stat, subprocess, sys
 RUNS = True
 with open(os.path.join(os.environ["FAKE_DIR"], "launchctl.log"), "a") as f:
     f.write(" ".join(sys.argv[1:]) + "\n")
+if sys.argv[1:2] == ["bootstrap"] and os.environ.get("FAKE_LAUNCHCTL_FAILS"):
+    sys.exit(5)
 if RUNS and sys.argv[1:2] == ["bootstrap"]:
     with open(sys.argv[3], "rb") as f:
         job = plistlib.load(f)
+    with open(os.path.join(os.environ["FAKE_DIR"], "last-job.json"), "w") as f:
+        json.dump({"path": sys.argv[3], "mode": stat.S_IMODE(os.stat(sys.argv[3]).st_mode), "job": job}, f)
     out = open(job["StandardOutPath"], "a")
-    subprocess.Popen(job["ProgramArguments"], cwd=job["WorkingDirectory"], stdin=subprocess.DEVNULL,
+    env = {**os.environ, **job.get("EnvironmentVariables", {})}
+    subprocess.Popen(job["ProgramArguments"], cwd=job["WorkingDirectory"], env=env, stdin=subprocess.DEVNULL,
                      stdout=out, stderr=out, start_new_session=True)
 '''
 
@@ -303,7 +316,10 @@ class FakeFilament:
         self.wake_hold = 0
         self.wake_requests = 0
         self.calls = []
+        self.agent_token = "fmcp_testtoken"
         self.status_for_poll = 200
+        self.initialize_error = None
+        self.initialized_status = 202
         # Tools answered as a server without them answers: unknown tool.
         self.missing_tools = set()
         # Reports to the health endpoint, and what it answers.
@@ -317,8 +333,11 @@ class FakeFilament:
         # (None: never approved), or an error that ends the sign-in.
         self.pending_polls = 1
         self.device_error = None
+        self.device_error_description = None
+        self.device_requests = []
         self.registered = []
         self.token_polls = []
+        self.granted_user_id = "@a:x"
         handler = self._handler()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -381,6 +400,7 @@ class FakeFilament:
                 if form.get("client_id") != "cl_1":
                     return self._send(400, {"error": "invalid_client"})
                 if path == "/device_authorization":
+                    fake.device_requests.append(form)
                     return self._send(200, {"device_code": "dev_secret", "user_code": "BCDF-GHJK",
                                             "verification_uri": f"{fake.url}/device",
                                             "verification_uri_complete": f"{fake.url}/device?user_code=BCDF-GHJK",
@@ -390,7 +410,8 @@ class FakeFilament:
                     if form.get("device_code") != "dev_secret":
                         return self._send(400, {"error": "invalid_grant"})
                     if fake.device_error:
-                        return self._send(400, {"error": fake.device_error})
+                        return self._send(400, {"error": fake.device_error,
+                                                "error_description": fake.device_error_description})
                     if fake.pending_polls is None or len(fake.token_polls) <= fake.pending_polls:
                         return self._send(400, {"error": "authorization_pending"})
                     return self._send(200, {"access_token": "fmcp_testtoken", "token_type": "Bearer",
@@ -407,14 +428,17 @@ class FakeFilament:
                     if fake.health_status != 200:
                         return self._send(fake.health_status, {})
                     return self._send(200, {"ok": True, "health": {"status": body.get("status")}})
-                if self.headers.get("authorization") != "Bearer fmcp_testtoken":
+                if self.headers.get("authorization") != f"Bearer {fake.agent_token}":
                     return self._send(401, {})
                 method = body.get("method")
                 if method == "initialize":
+                    if fake.initialize_error is not None:
+                        return self._send(200, {"jsonrpc": "2.0", "id": body["id"], "error": {
+                            "code": fake.initialize_error, "message": "Credential rejected"}})
                     return self._send(200, {"jsonrpc": "2.0", "id": body["id"], "result": {
                         "protocolVersion": "2025-03-26"}}, {"mcp-session-id": "s1"})
                 if method == "notifications/initialized":
-                    return self._send(202)
+                    return self._send(fake.initialized_status)
                 params = body["params"]
                 fake.calls.append(params)
                 if params["name"] == "poll_work":
@@ -430,6 +454,8 @@ class FakeFilament:
                 elif params["name"] in fake.missing_tools:
                     return self._send(200, {"jsonrpc": "2.0", "id": body["id"], "error": {
                         "code": -32602, "message": f"Unknown tool: {params['name']}"}})
+                elif params["name"] == "get_self":
+                    result = {"user_id": fake.granted_user_id}
                 else:
                     result = {"ok": True}
                 self._send(200, {"jsonrpc": "2.0", "id": body["id"], "result": {
@@ -479,6 +505,9 @@ class WatchTests(unittest.TestCase):
             "FILAMENT_WATCH_CLAUDE": str(self.claude),
             "FILAMENT_WATCH_EXIT_IDLE": "1",
             "FAKE_DIR": str(self.fake_dir),
+            # On a Mac, start would hand the supervisor to the real launchd:
+            # a launchctl that fails sends it down the plain path instead.
+            "FILAMENT_WATCH_LAUNCHCTL": "false",
             **windows_env(base),
         }
 
@@ -489,14 +518,15 @@ class WatchTests(unittest.TestCase):
     def canonical(self):
         return Path(self.env["HOME"]) / ".filament/bin/filament-watch"
 
-    def use_home(self, agent_id="abcd1234", body=True, picked=True):
+    def use_home(self, agent_id="abcd1234", body=True, picked=True, user_id=None):
         """Moves the agent into a home, as setup now makes one. With picked
         False the home is also the folder it works in."""
         home = self.agents / agent_id
         home.mkdir()
         folder = self.folder if picked else home
+        identity = f'user_id: "{user_id}"\n' if user_id else ""
         (home / "filament-agent.md").write_text(
-            f"---\nid: {agent_id}\nserver: filament-tester\nengine: claude\ndir: {folder}\n---\n# Tester\n"
+            f"---\nid: {agent_id}\nserver: filament-tester\nengine: claude\ndir: {folder}\n{identity}---\n# Tester\n"
             + ("\n## Who I am\nA test agent.\n" if body else ""))
         (self.agents / "tester.md").unlink()
         self.conf.rename(home / "filament-watch.conf")
@@ -537,6 +567,8 @@ class WatchTests(unittest.TestCase):
                 return "mcp"
             if args[:1] == ["auth"]:
                 return "auth"
+            if args[args.index("-p") + 1].startswith(("/filament:filament-agent ", "/filament-agent ")):
+                return "work"
             if "stream-json" in args:
                 return "fetch"
             if "steering dispatcher" in args[args.index("-p") + 1]:
@@ -846,6 +878,36 @@ class WatchTests(unittest.TestCase):
         calls = self.claude_calls()
         self.assertEqual(self.value(calls[0], "-p"), "/filament:filament-agent tester", self.log)
         self.assertTrue((self.agents / "tester.md").exists())
+
+    @posix_only
+    def test_a_hello_sent_to_the_principal_is_the_greeting_step(self):
+        # Codex says hello with message_principal; the avatar comes after it.
+        home = self.use_home(body=False)
+        env = {**self.token_env(), "FAKE_FIRST_RUN_SECONDS": "6",
+               "FAKE_FIRST_RUN_TOOLS": "get_self,message_principal,set_profile"}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        self.start_watch(env)
+        step = home / ".filament-watch/first-run.json"
+        self.assertTrue(self.wait_for(lambda: step.exists() and json.loads(step.read_text())["step"] == "greeting"),
+                        step.read_text() if step.exists() else "no first-run.json")
+
+    @posix_only
+    def test_a_running_first_session_shows_its_step(self):
+        home = self.use_home(body=False)
+        env = {**self.token_env(), "FAKE_FIRST_RUN_SECONDS": "6"}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        self.start_watch(env)
+        step = home / ".filament-watch/first-run.json"
+        self.assertTrue(self.wait_for(lambda: step.exists() and json.loads(step.read_text())["step"] == "checking"),
+                        step.read_text() if step.exists() else "no first-run.json")
+        first_run = json.loads(self.run_watch(env, "status", "--json").stdout)["first_run"]
+        self.assertEqual(first_run["step"], "checking")
+        self.assertRegex(first_run["started_at"], r"^\d{4}-\d\d-\d\dT")
+        args = self.claude_calls()[0]
+        self.assertEqual(self.value(args, "--output-format"), "stream-json")
+        self.assertIn("--verbose", args)
+        # Gone once the session ends.
+        self.assertTrue(self.wait_for(lambda: not step.exists()), step.read_text() if step.exists() else "")
 
     def test_a_failed_first_session_says_why_from_claudes_json(self):
         home = self.use_home(body=False)
@@ -1172,10 +1234,16 @@ class WatchTests(unittest.TestCase):
 
     def test_login_signs_in_once_and_the_watcher_waits_with_no_model(self):
         home = self.use_home()
+        self.server.granted_user_id = "@a_example.2:filament.example:8448"
         proc = self.login(str(home))
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn(f"APPROVE {self.server.url}/device?user_code=BCDF-GHJK", proc.stdout)
         self.assertIn("SIGNED_IN abcd1234", proc.stdout)
+        # Persist the exact ID before a model session can write the manifest.
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+        agent_file = home / "filament-agent.md"
+        self.assertIn(f"\nuser_id: {self.server.granted_user_id}\n", agent_file.read_text())
+        self.assertNotIn("reconnect_token", self.server.device_requests[0])
         # Typed by its name, so the server reconnects or makes a Claude agent.
         self.assertEqual(self.server.registered[0]["client_name"], "Claude Code (filament-watch)")
         self.assertEqual(self.server.token_polls[-1]["grant_type"], "urn:ietf:params:oauth:grant-type:device_code")
@@ -1200,21 +1268,84 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(len(self.claude_calls("work")), 1, self.log)
         self.assertIn("waiting by token", self.log)
         self.assertIn("poll_work", [c["name"] for c in self.server.calls])
+        reconnect = self.login(str(home))
+        self.assertEqual(reconnect.returncode, 0, reconnect.stdout + reconnect.stderr)
 
-    def test_login_for_codex_writes_its_server_with_the_token(self):
-        home = self.use_home()
+    def codex_login_env(self):
         self.conf.write_text(self.conf.read_text().replace("engine=claude", "engine=codex"))
         codex = self.fake_dir / "codex"
         codex.write_text(FAKE_CODEX_MCP, newline="\n")
         codex.chmod(0o755)
-        proc = self.login(str(home), env={**self.env, "FILAMENT_WATCH_CODEX": str(codex)})
+        return {**self.env, "FILAMENT_WATCH_CODEX": str(codex)}
+
+    def test_login_for_codex_publishes_a_matching_grant(self):
+        home = self.use_home(user_id="@a:x")
+        proc = self.login(str(home), env=self.codex_login_env())
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("SIGNED_IN", proc.stdout)
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+        self.assertEqual((self.state / "token").read_text().strip(), "fmcp_testtoken")
         self.assertEqual(self.server.registered[0]["client_name"], "Codex (filament-watch)")
         calls = [json.loads(line) for line in (self.fake_dir / "codex-mcp.jsonl").read_text().splitlines()]
         self.assertEqual(calls, [["mcp", "remove", "filament-tester"]])
         config = (Path(self.env["HOME"]) / ".codex/config.toml").read_text()
         self.assertIn(f'[mcp_servers.filament-tester]\nurl = "{self.server.url}/mcp"\n', config)
         self.assertIn('[mcp_servers.filament-tester.http_headers]\nAuthorization = "Bearer fmcp_testtoken"\n', config)
+
+    def test_login_accepts_the_matching_legacy_localpart(self):
+        home = self.use_home(user_id="@a")
+        proc = self.login(str(home))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+
+    def test_login_accepts_the_matching_id_without_its_at(self):
+        # A model passing --agent can drop the @ from "@a:x".
+        home = self.use_home(user_id="a:x")
+        proc = self.login(str(home))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("SIGNED_IN", proc.stdout)
+
+    def check_rejected_grant(self, existing, reason):
+        home = self.use_home(user_id="@a:x")
+        env = self.codex_login_env()
+        self.conf.write_text(self.conf.read_text() + "server_url=https://old.example/mcp\n")
+        token = self.state / "token"
+        config = Path(env["HOME"]) / ".codex/config.toml"
+        if existing:
+            self.state.mkdir()
+            token.write_bytes(b"old-token\n")
+            config.parent.mkdir()
+            config.write_bytes(b'[mcp_servers.filament-tester]\nurl = "https://old.example/mcp"\n')
+        files = {p: p.read_bytes() if p.exists() else None
+                 for p in (token, config, self.conf, home / "filament-agent.md")}
+
+        proc = self.login(str(home), env={**env, "FILAMENT_AGENT_TOKEN": "old-token",
+                                         "FILAMENT_SERVER_URL": "https://old.example/mcp"})
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stdout.splitlines()[-1], f"LOGIN_FAILED {reason}")
+        self.assertNotIn("SIGNED_IN", proc.stdout)
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+        for path, before in files.items():
+            self.assertEqual(path.read_bytes() if path.exists() else None, before, path)
+        self.assertFalse((self.fake_dir / "codex-mcp.jsonl").exists())
+        self.assertFalse(self.canonical().exists())
+
+    def test_login_rejects_a_different_agent_without_publishing(self):
+        reason = ("approved in a browser signed in to a different Filament account; "
+                  "reconnect and approve as the account that owns this agent")
+        # OAuth metadata still claims @a:x. The new grant's get_self decides.
+        self.server.granted_user_id = "@different:x"
+        self.check_rejected_grant(existing=True, reason=reason)
+
+    def test_login_rejects_a_different_agent_without_creating_credentials(self):
+        self.server.granted_user_id = "@different:x"
+        self.check_rejected_grant(existing=False, reason=(
+            "approved in a browser signed in to a different Filament account; "
+            "reconnect and approve as the account that owns this agent"))
+
+    def test_login_rejects_an_unverifiable_grant(self):
+        self.server.granted_user_id = None
+        self.check_rejected_grant(existing=True, reason="couldn't verify the new Filament sign-in; run login again")
 
     def test_login_says_when_nobody_approves_in_time(self):
         home = self.use_home()
@@ -1232,6 +1363,126 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertIn("LOGIN_FAILED the sign-in was declined", proc.stdout)
         self.assertFalse((self.state / "token").exists())
+
+    def test_connect_proof_denial_leaves_credentials_untouched(self):
+        home = self.use_home()
+        self.state.mkdir(exist_ok=True)
+        token = self.state / "token"
+        token.write_text("existing-token\n")
+        proof = "fcp_opaque+proof&value="
+        self.server.device_error = "access_denied"
+        self.server.device_error_description = "Connect was started by @owner:x."
+        proc = self.login(str(home), env={**self.env, "FILAMENT_CONNECT_PROOF": proof})
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(self.server.device_requests[0]["connect_proof"], proof)
+        self.assertNotIn("connect_proof", self.server.token_polls[0])
+        self.assertIn("LOGIN_FAILED Connect was started by @owner:x.", proc.stdout)
+        self.assertNotIn(proof, proc.stdout + proc.stderr)
+        self.assertEqual(token.read_text(), "existing-token\n")
+        self.assertEqual(self.mcp_calls(), [])
+
+    def test_hermes_first_connect_saves_only_the_approved_grant(self):
+        hermes = self.fake_dir / "hermes"
+        hermes.write_text(
+            '#!/usr/bin/env bash\nread -r token\n'
+            'test "$token" = fmcp_testtoken && test -z "${FILAMENT_CONNECT_PROOF:-}"\n',
+            newline="\n",
+        )
+        hermes.chmod(0o755)
+        env = {**self.env, "PATH": str(self.fake_dir) + os.pathsep + self.env["PATH"],
+               "FILAMENT_CONNECT_PROOF": "fcp_hermes"}
+        proc = self.login("--hermes", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.server.device_requests[0]["connect_proof"], "fcp_hermes")
+        self.assertNotIn("connect_proof", self.server.token_polls[0])
+
+    def test_openclaw_first_connect_passes_the_approved_grant_to_the_installer(self):
+        openclaw = self.fake_dir / "openclaw"
+        openclaw.write_text("#!/usr/bin/env bash\nexit 0\n", newline="\n")
+        openclaw.chmod(0o755)
+        installer = self.fake_dir / "install.sh"
+        installer.write_text(
+            'test "$CONNECT_TOKEN" = fmcp_testtoken && test "$OPENCLAW_AGENT" = main && '
+            'test -z "${FILAMENT_CONNECT_PROOF:-}" && printf "%s\n" "$FILAMENT_MCP_URL"\n',
+            newline="\n",
+        )
+        env = {**self.env, "PATH": str(self.fake_dir) + os.pathsep + self.env["PATH"],
+               "FILAMENT_CONNECT_PROOF": "fcp_openclaw"}
+        proc = self.login("--openclaw", "--agent", "main", "--installer", str(installer), env=env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.server.device_requests[0]["connect_proof"], "fcp_openclaw")
+        self.assertNotIn("connect_proof", self.server.token_polls[0])
+        self.assertIn(f"{self.server.url}/mcp", proc.stdout)
+        self.assertNotIn("fmcp_testtoken", proc.stdout + proc.stderr)
+
+    def test_reconnect_sends_only_the_device_authorization_proof_and_reports_denial(self):
+        home = self.use_home()
+        proof = "opaque+proof&value="
+        self.server.device_error = "access_denied"
+        self.server.device_error_description = "That approval was for a different agent."
+        proc = self.login(str(home), env={**self.env, "FILAMENT_RECONNECT_TOKEN": proof})
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(self.server.device_requests[0]["reconnect_token"], proof)
+        self.assertNotIn("reconnect_token", self.server.token_polls[0])
+        self.assertIn("LOGIN_FAILED That approval was for a different agent.", proc.stdout)
+        self.assertNotIn(proof, proc.stdout + proc.stderr)
+        self.assertFalse((self.state / "token").exists())
+
+    def test_pi_reconnect_updates_the_same_homes_mcp_server(self):
+        home = self.use_home(picked=False, user_id="@a:x")
+        self.conf.write_text(self.conf.read_text().replace("engine=claude", "engine=pi")
+                             .replace("server=filament-tester", "server=filament"))
+        settings = home / ".pi-agent" / "mcp.json"
+        auth = settings.with_name("mcp-auth.json")
+        settings.parent.mkdir()
+        url = f"{self.server.url}/mcp"
+        settings.write_text(json.dumps({"mcpServers": {
+            "filament": {"url": url, "headers": {"Other": "header", "Authorization": "Bearer old"}},
+            "other": {"url": "https://other.example/mcp"},
+        }}))
+        key = f"mcp__filament|{url}"
+        other = {"tokens": {"access_token": "another-servers-token"}}
+        auth.write_text(json.dumps({key: {"tokens": {"access_token": "old"}},
+                                    "mcp__other|https://other.example/mcp": other}))
+        proof = "pi+proof"
+        proc = self.login(str(home), env={**self.env, "FILAMENT_RECONNECT_TOKEN": proof})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.server.registered[0]["client_name"], "Pi (filament-watch)")
+        self.assertEqual(self.server.device_requests[0]["reconnect_token"], proof)
+        self.assertNotIn("reconnect_token", self.server.token_polls[0])
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+        self.assertEqual(json.loads(settings.read_text())["mcpServers"], {
+            "filament": {"url": url, "headers": {"Other": "header"}},
+            "other": {"url": "https://other.example/mcp"},
+        })
+        self.assertEqual(json.loads(auth.read_text()), {
+            key: {"tokens": {"access_token": "fmcp_testtoken", "token_type": "Bearer"}},
+            "mcp__other|https://other.example/mcp": other,
+        })
+        if not WINDOWS:
+            self.assertEqual(auth.stat().st_mode & 0o777, 0o600)
+
+    def test_hermes_reconnect_passes_only_the_verified_access_token_to_the_plugin(self):
+        hermes = self.fake_dir / "hermes"
+        hermes.write_text(
+            '#!/usr/bin/env bash\nread -r token\n'
+            'test "$token" = fmcp_testtoken && test -z "${FILAMENT_RECONNECT_TOKEN:-}" && '
+            'printf "%s\\n" "$@" > "${0}.args"\n', newline="\n"
+        )
+        hermes.chmod(0o755)
+        proof = "hermes+proof"
+        env = {**self.env, "PATH": str(self.fake_dir) + os.pathsep + self.env["PATH"],
+               "FILAMENT_RECONNECT_TOKEN": proof}
+        proc = self.login("--hermes", "--agent", "@a:x", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("APPROVE ", proc.stdout)
+        self.assertNotIn(proof, proc.stdout + proc.stderr)
+        self.assertEqual(self.server.registered[0]["client_name"], "Hermes (filament-watch)")
+        self.assertEqual(self.server.device_requests[0]["reconnect_token"], proof)
+        self.assertNotIn("reconnect_token", self.server.token_polls[0])
+        self.assertEqual(self.server.calls, [{"name": "get_self", "arguments": {}}])
+        self.assertEqual(hermes.with_suffix(".args").read_text().splitlines(),
+                         ["filament", "connect", "-p", "--url", f"{self.server.url}/mcp"])
 
     def test_login_needs_a_home(self):
         proc = self.login()
@@ -1323,6 +1574,53 @@ class WatchTests(unittest.TestCase):
         status = self.run_watch(env, "status").stdout
         self.assertIn("running", status)
         self.assertNotIn("starts at login", status)
+
+    @posix_only
+    def test_on_macos_start_hands_the_supervisor_to_a_launchd_job_of_its_own(self):
+        env = {**self.fake_launchctl(), "FILAMENT_AGENT_TOKEN": "fmcp_testtoken",
+               "FILAMENT_SERVER_URL": f"{self.server.url}/mcp", "ANTHROPIC_API_KEY": "sk-ant-test"}
+        proc = self.start_watch(env, "--json")
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["result"], "started", proc.stdout + proc.stderr)
+        home = self.home()
+        label = f"dm.filament.watch.bg.{home.name}"
+        state = home / ".filament-watch"
+        uid = os.getuid()
+        calls = (self.fake_dir / "launchctl.log").read_text().splitlines()
+        self.assertEqual(calls[0], f"bootout gui/{uid}/{label}")
+        self.assertTrue(calls[1].startswith(f"bootstrap gui/{uid} {state}/"), calls)
+        job = json.loads((self.fake_dir / "last-job.json").read_text())
+        # Written for launchd alone, and gone once it has the job: the token
+        # it carries isn't left on disk.
+        self.assertEqual(job["mode"], 0o600)
+        self.assertFalse(Path(job["path"]).exists())
+        self.assertEqual(job["job"]["Label"], label)
+        self.assertEqual(job["job"]["ProgramArguments"][2:], ["supervise", str(home)])
+        self.assertNotIn("KeepAlive", job["job"])
+        # It carries the rest of the caller's environment too: the agent's CLI
+        # finds itself and its keys through it.
+        passed = job["job"]["EnvironmentVariables"]
+        self.assertEqual(passed["FILAMENT_AGENT_TOKEN"], "fmcp_testtoken")
+        self.assertEqual(passed["ANTHROPIC_API_KEY"], "sk-ant-test")
+        self.assertEqual(passed["PATH"], env["PATH"])
+        # Not a login item: nothing goes in LaunchAgents.
+        self.assertFalse((Path(env["HOME"]) / "Library/LaunchAgents").exists())
+        self.assertEqual((state / "bg-label").read_text(), f"{label}\n")
+        # Stopped, the job leaves launchd too.
+        self.assertIn("stopped", self.run_watch(env, "stop").stdout)
+        calls = (self.fake_dir / "launchctl.log").read_text().splitlines()
+        self.assertEqual(calls[-1], f"bootout gui/{uid}/{label}")
+        self.assertFalse((state / "bg-label").exists())
+
+    @posix_only
+    def test_where_launchd_wont_take_it_start_runs_it_as_before(self):
+        env = {**self.fake_launchctl(), "FAKE_LAUNCHCTL_FAILS": "1"}
+        proc = self.start_watch(env, "--json")
+        self.assertEqual(json.loads(proc.stdout)["result"], "started", proc.stdout + proc.stderr)
+        self.assertFalse((self.home() / ".filament-watch/bg-label").exists())
+        self.assertFalse(list((self.home() / ".filament-watch").glob(".bg.*.plist")))
+        self.assertIn("running", self.run_watch(env, "status").stdout)
+        self.assertIn("stopped", self.run_watch(env, "stop").stdout)
 
     @posix_only
     def test_install_stops_a_watcher_waiting_on_the_wake_url(self):
@@ -1550,8 +1848,9 @@ class WatchTests(unittest.TestCase):
             "agent", "name", "home", "dir", "server", "engine", "running", "pid", "supervisor_pid",
             "mode", "version", "listener_id", "refused", "listening_elsewhere", "starts_at_login",
             "desktop_app", "log", "log_tail", "state", "transport", "started_at",
-            "supervisor_started_at", "script_version", "last_failure"})
+            "supervisor_started_at", "script_version", "last_failure", "first_run"})
         self.assertIsNone(status["last_failure"])
+        self.assertIsNone(status["first_run"])
         self.assertEqual(stopped["state"], "stopped")
         self.assertIsNone(stopped["transport"])
         self.assertIsNone(stopped["started_at"])
@@ -1682,6 +1981,64 @@ class WatchTests(unittest.TestCase):
 
     # --- What the desktop app relies on (start, stop, status --json) ------------
 
+    def test_a_refusal_during_the_mcp_handshake_stops_before_polling(self):
+        home = self.use_home()
+        self.server.initialized_status = 401
+        proc = self.run_watch(self.token_env(), "run", str(home))
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertEqual(self.server.calls, [])
+
+    def test_a_json_rpc_auth_error_on_initialize_stops_before_polling(self):
+        home = self.use_home()
+        self.server.initialize_error = -32001
+        proc = self.run_watch(self.token_env(), "run", str(home))
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertEqual(self.server.calls, [])
+
+    def test_invalid_device_grant_ends_login_without_saving_credentials(self):
+        home = self.use_home()
+        self.server.device_error = "invalid_grant"
+        proc = self.login(str(home))
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("LOGIN_FAILED Filament ended the sign-in: invalid_grant", proc.stdout)
+        self.assertEqual(len(self.server.token_polls), 1)
+        self.assertFalse((self.state / "token").exists())
+        self.assertEqual(self.mcp_calls(), [])
+
+    def test_foreground_poll_refusal_is_visible_after_the_watcher_exits(self):
+        home = self.use_home()
+        self.server.status_for_poll = 401
+        proc = self.run_watch(self.token_env(), "run", str(home))
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertIn("Reconnect", proc.stderr)
+        status = json.loads(self.run_watch(self.env, "status", "--json", str(home)).stdout)
+        self.assertEqual(status["state"], "refused")
+        self.assertIsNotNone(status["refused"])
+        self.assertEqual(self.login(str(home)).returncode, 0)
+        status = json.loads(self.run_watch(self.env, "status", "--json", str(home)).stdout)
+        self.assertEqual(status["state"], "stopped")
+        self.assertIsNone(status["refused"])
+
+    def test_foreground_run_clears_a_previous_refusal_after_a_successful_poll(self):
+        home = self.use_home()
+        agent_file = home / "filament-agent.md"
+        self.server.status_for_poll = 401
+        refused = self.run_watch(self.token_env(), "run", str(home))
+        self.assertEqual(refused.returncode, 3, refused.stderr)
+        self.assertTrue((self.state / "refused").exists())
+        self.assertIn("refused:", agent_file.read_text())
+
+        self.server.status_for_poll = 200
+        self.server.agent_token = "fmcp_new"
+        accepted = self.run_watch({**self.token_env(), "FILAMENT_AGENT_TOKEN": self.server.agent_token},
+                                  "run", str(home))
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertFalse((self.state / "refused").exists())
+        self.assertNotIn("refused:", agent_file.read_text())
+        status = json.loads(self.run_watch(self.env, "status", "--json", str(home)).stdout)
+        self.assertEqual(status["state"], "stopped")
+        self.assertIsNone(status["refused"])
+
     def desktop_env(self):
         env = {**self.token_env()}
         env.pop("FILAMENT_WATCH_EXIT_IDLE")
@@ -1796,7 +2153,7 @@ class WatchTests(unittest.TestCase):
         copy = listing / "filament-watch/filament-watch"
         copy.parent.mkdir()
         shutil.copy(SCRIPT, copy)
-        env = {**self.desktop_env(), "FILAMENT_WATCH_DESKTOP": "1"}
+        env = self.desktop_env()
         env.pop("FILAMENT_AGENT_TOKEN")
         env.pop("FILAMENT_SERVER_URL")
         run = lambda *args: subprocess.run([BASH, str(copy), *args], env=env, cwd="/", capture_output=True,
@@ -1861,16 +2218,17 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(json.loads(again.stdout)["result"], "already_running", again.stdout + again.stderr)
 
     @posix_only
-    def test_start_leaves_an_agent_the_desktop_app_runs_to_it(self):
-        listing = app_data(self.env["HOME"]) / "electron-app"
-        listing.mkdir(parents=True)
-        (listing / "local-agent-sessions.json").write_text(json.dumps(
-            [{"dir": str(self.folder), "runtime": "claude"}]))
-        proc = self.run_watch(self.env, "start")
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("desktop app runs", proc.stdout)
-        self.assertTrue((self.agents / "tester.md").exists())
-        self.assertFalse((self.state / "lock").exists())
+    def test_start_starts_an_agent_the_desktop_app_lists_like_any_other(self):
+        self.list_in_desktop_app()
+        env = self.desktop_env()
+        env.pop("FILAMENT_AGENT_TOKEN")
+        env.pop("FILAMENT_SERVER_URL")
+        proc = self.start_watch(env, "--json")
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["result"], "started", proc.stdout + proc.stderr)
+        # Moved into its home on the way, as any older agent's start does.
+        self.assertFalse((self.agents / "tester.md").exists())
+        self.assertEqual(norm(out["home"]), norm(self.home()))
 
 
     @posix_only
@@ -1895,7 +2253,7 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(norm(again["home"]), norm(home))
 
     @posix_only
-    def test_migrate_with_no_path_moves_every_older_agent_but_the_desktop_apps(self):
+    def test_migrate_with_no_path_moves_every_older_agent(self):
         other = self.folder.parent / "Other"
         other.mkdir()
         (other / "filament-watch.conf").write_text("agent=other\nserver=filament-other\nengine=claude\n")
@@ -1908,14 +2266,8 @@ class WatchTests(unittest.TestCase):
                               cwd=self.folder, capture_output=True, text=True, timeout=60 * SLOW)
         results = {r["dir"]: r for r in map(json.loads, proc.stdout.splitlines())}
         self.assertEqual(results[str(self.folder)]["result"], "moved", proc.stdout + proc.stderr)
-        self.assertEqual(results[str(other)]["result"], "desktop_app")
-        self.assertEqual(self.home().name, results[str(self.folder)]["agent"])
-        self.assertTrue((self.agents / "other.md").exists())
-        # The desktop app moves its own, giving its token or saying it is the app.
-        app = subprocess.run([BASH, str(self.canonical()), "migrate", "--json", str(other)],
-                             env={**self.env, "FILAMENT_WATCH_DESKTOP": "1"},
-                             capture_output=True, text=True, timeout=60 * SLOW)
-        self.assertEqual(json.loads(app.stdout)["result"], "moved", app.stdout + app.stderr)
+        self.assertEqual(results[str(other)]["result"], "moved", proc.stdout + proc.stderr)
+        self.assertFalse((self.agents / "tester.md").exists())
         self.assertFalse((self.agents / "other.md").exists())
 
     def run_in_folder(self, env):
@@ -2000,24 +2352,35 @@ class PiTests(unittest.TestCase):
             "FILAMENT_WATCH_PI": str(pi),
             "FILAMENT_WATCH_PI_RESTART_S": "1",
             "FAKE_DIR": str(self.fake_dir),
+            "FILAMENT_WATCH_LAUNCHCTL": "false",
             **windows_env(base),
         }
 
-    def begin(self, *args, env=None):
+    def begin(self, *args, env=None, foreground=False):
         """Runs the watcher as the desktop app does: `start` on macOS and
         Linux, `run` on Windows, where the app keeps it as its child. It is
         stopped when the test ends."""
         env = env or self.env
         stop = lambda: subprocess.run([BASH, str(self.watch), "stop", *args], env=env,
                                       capture_output=True, text=True, timeout=30 * SLOW)
-        if WINDOWS:
+        if WINDOWS or foreground:
             # Its log is its stderr, which the app writes to the state folder.
             state = Path(args[0] if args else self.folder) / ".filament-watch"
             state.mkdir(parents=True, exist_ok=True)
             with open(state / "log", "ab") as log:
                 proc = subprocess.Popen([BASH, str(self.watch), "run", *args], env=env, stdin=subprocess.DEVNULL,
                                         stdout=subprocess.DEVNULL, stderr=log)
-            self.addCleanup(lambda: (stop(), end_tree(proc)))
+            if WINDOWS:
+                self.addCleanup(lambda: (stop(), end_tree(proc)))
+            else:
+                def stop_foreground():
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=10)
+                    finally:
+                        end_tree(proc)
+
+                self.addCleanup(stop_foreground)
             return
         proc = subprocess.run([BASH, str(self.watch), "start", *args], env=env,
                               capture_output=True, text=True, timeout=30 * SLOW)
@@ -2119,14 +2482,16 @@ class PiTests(unittest.TestCase):
         self.assertIn(norm(home / "filament-agent.md"), norm((proj / "APPEND_SYSTEM.md").read_text()))
         self.assertIn("Never call `poll_work`", (proj / "APPEND_SYSTEM.md").read_text())
 
-    def test_a_pi_signed_in_by_oauth_gives_its_folder_that_token(self):
+    def test_a_pi_signed_in_by_oauth_gives_its_folder_that_token_over_a_saved_header(self):
         home = Path(self.env["FILAMENT_AGENTS_DIR"]) / "p1q2r3s4"
         (home / ".pi-agent").mkdir(parents=True)
         (home / "filament-agent.md").write_text(
             f"---\nid: p1q2r3s4\nserver: filament\nengine: pi\ndir: {home}\n---\n# Pi agent\n")
         (home / "filament-watch.conf").write_text(f"engine=pi\nagent=p1q2r3s4\nserver=filament\ndir={home}\n")
         url = "https://api.filament.dm/mcp/agents"
-        (home / ".pi-agent/mcp.json").write_text(json.dumps({"mcpServers": {"filament": {"url": url}}}))
+        (home / ".pi-agent/mcp.json").write_text(json.dumps({"mcpServers": {"filament": {
+            "url": url, "headers": {"Authorization": "Bearer fmcp_old"},
+        }}}))
         (home / ".pi-agent/mcp-auth.json").write_text(json.dumps({f"mcp__filament|{url}": {"tokens": {"access_token": "fmcp_oauth"}}}))
         (home / ".pi/APPEND_SYSTEM.md").parent.mkdir()
         (home / ".pi/APPEND_SYSTEM.md").write_text("mine\n")
@@ -2156,6 +2521,33 @@ class PiTests(unittest.TestCase):
                                capture_output=True, text=True, timeout=30 * SLOW)
         self.assertIn("refused", again.stderr)
         self.assertEqual(len(self.started()), 1)
+
+    def test_a_new_pi_credential_can_start_after_a_refused_one(self):
+        state = self.folder / ".filament-watch"
+        state.mkdir()
+        (state / "refused").write_text("2026-12-12T00:00:00Z\n")
+        pi_dir = self.folder / ".pi-agent"
+        pause = pi_dir / "filament/paused.json"
+        pause.parent.mkdir()
+        url = "https://api.filament.dm/mcp/agents"
+        pause.write_text(json.dumps({
+            "reason": "credential rejected", "at": 1, "endpoint": url,
+            "fingerprint": hashlib.sha256(b"fmcp_old").hexdigest()[:16],
+        }))
+        (pi_dir / "mcp-auth.json").write_text(json.dumps({
+            f"mcp__filament|{url}": {"tokens": {"access_token": "fmcp_new"}},
+        }))
+        self.begin(foreground=True)
+        self.assertTrue(self.wait_for(lambda: self.started()))
+        self.assertTrue(self.wait_for(lambda: not (state / "refused").exists()))
+
+    def test_pi_exit_after_refusal_does_not_restart_pi(self):
+        proc = run([BASH, str(self.watch), "run"], env={
+            **self.env, "FAKE_PI_REFUSED": "1", "FAKE_PI_EXIT": "1",
+        }, text=True, timeout=12 * SLOW)
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertEqual(len(self.started()), 1)
+        self.assertNotIn("starting it again", proc.stderr)
 
     def test_pi_starts_again_and_continues_its_session(self):
         sessions = self.folder / ".pi-agent/sessions/--x--"
@@ -2205,8 +2597,7 @@ class PiTests(unittest.TestCase):
     @posix_only
     def test_migrate_moves_the_desktop_apps_older_pi_agent(self):
         self.desktop_pi()
-        proc = subprocess.run([BASH, str(self.watch), "migrate", "--json"],
-                              env={**self.env, "FILAMENT_WATCH_DESKTOP": "1"},
+        proc = subprocess.run([BASH, str(self.watch), "migrate", "--json"], env=self.env,
                               capture_output=True, text=True, timeout=30 * SLOW)
         out = json.loads(proc.stdout)
         self.assertEqual(out["result"], "moved", proc.stdout + proc.stderr)

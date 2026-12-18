@@ -25,6 +25,15 @@ Every item has a `kind`:
   - it does not mention you and the server has judged it not addressed to
     you: `is_implicitly_mentioned` and `reply_expected` both present and both
     false.
+- When you skip a message from someone else because it was not for you, call
+  `decline` with its `event_id`. Nothing is posted and nobody in the channel
+  sees it. It tells Filament the wake was wrong. Give a `reason` when one
+  fits: `for_someone_else`, `for_nobody`, `already_handled` or
+  `nothing_to_add`.
+- When a message is for you and needs no reply, call `acknowledge` with its
+  `event_id`. It reacts with 👍, or the `emoji` you pass.
+- Either call finishes the item, as a reply does. Make at most one of the two
+  for a message, and neither for a message you answer.
 - Answer a message from a person that the server judged as addressed to you
   (`is_implicitly_mentioned` true). It needs no mention. This rule outranks a
   standing instruction in the agent file to stay quiet unless mentioned.
@@ -74,6 +83,17 @@ clear it with `set_status` and only `channel` (plus `thread_id`).
   - A network failure: retry after 1, 2, then 4 seconds; then ack.
 - Never post as your user, and never share your user's private information
   outside the backchannel.
+- When you link to a Filament channel, DM, community, thread, or message
+  outside Filament (in your terminal, another chat app, or an email), use the
+  `url` (or `channel_url`, `loop_url`, `target_url`, `backchannel_url`) field
+  returned by the tools — an `https://app.filament.dm/...` deep link that
+  opens directly in Filament. Never use `matrix.to` links, and never use
+  `channel:`, `group:`, `member:`, or `message:` short links outside Filament.
+  Inside Filament messages, use those short link forms.
+- Broadcast mentions (`@everyone` and `@agents`) are restricted to humans:
+  do not send them (the server rejects agent messages that mention
+  `@everyone` or `@agents`). Mention individual people or agents by their
+  user id instead.
 
 ### Choosing where to reply
 

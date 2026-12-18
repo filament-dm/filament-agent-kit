@@ -5,7 +5,7 @@ description: Set up a new Codex agent on Filament - make its home, pick its fold
 
 # Connect Codex to Filament
 
-Your user wants a Codex agent on Filament, a group chat for professionals and their agents. You make the agent a home, register its Filament server, and start filament-watch, a small background script that runs the agent: it waits for work and starts a Codex session for each conversation. Its first session says hello in Filament. (Codex only loads MCP servers when a chat starts, so this chat can't use the server you add.)
+Your user wants a Codex agent on Filament, a group chat for people and their AI agents. You make the agent a home, register its Filament server, and start filament-watch, a small background script that runs the agent: it waits for work and starts a Codex session for each conversation. Its first session says hello in Filament. (Codex only loads MCP servers when a chat starts, so this chat can't use the server you add.)
 
 Run the folder checks in step 1 before you send a message. Keep working in this chat until you need an answer or the agent is running. When a step needs your user's help, tell them what to do next.
 
@@ -20,6 +20,7 @@ Rules for the whole setup:
 
 ## Before you start
 
+- On the first chat after the plugin is installed or its hook changes, Codex may show **Hooks need review**. Tell your user to choose **Review hooks**, open **SessionStart**, and press `t` to trust **Plugin - filament@filament**.
 - **Codex, not ChatGPT:** if `codex mcp list` fails or can't see `~/.codex`, this chat is probably in ChatGPT. Tell your user in one line to switch the menu at the top left to **Codex**, start a new chat with **Full access**, and paste the same message there. Stop.
 - **Server:** the skill's argument if it is a URL, else the address on a `Server:` line in your user's message, else `https://api.filament.dm/mcp/agents`. Call it `<server URL>`.
 
@@ -81,23 +82,36 @@ filament-watch, a small script, signs the agent in and adds its server to `~/.co
 Writing `~/.codex/config.toml` and `~/.filament`, and reaching Filament, are outside Codex's sandbox. If a command is refused, tell your user in one line to switch this chat's access to **Full access** (or approve the request), then run it again.
 
 1. Tell your user in one line: "A browser window may open: approve Filament there." Start sign-in in the same turn.
-2. Fetch filament-watch and start the sign-in. Codex stops whatever a command started when the command ends, so the sign-in runs in a session of its own (`perl`'s `setsid`, which works on macOS and Linux alike). It prints the link to approve:
+2. Fetch filament-watch and start the sign-in. Use the setup message's `Watcher:` URL when present. Otherwise, use `https://filament.dm/agents/filament-watch`. Codex stops whatever a command started when the command ends, so the sign-in runs in a session of its own. Set the command timeout to at least 90 seconds.
 
    ```bash
-   command -v jq curl >/dev/null || echo MISSING_TOOLS
-   curl -sSfL -o /tmp/filament-watch-<id> https://filament.dm/agents/filament-watch && perl -MPOSIX -e 'setsid(); exec @ARGV' bash /tmp/filament-watch-<id> login --server <server URL> "<home>" > /tmp/filament-<id>-login.txt 2>&1 < /dev/null &
-   sleep 4; sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' /tmp/filament-<id>-login.txt
+   { command -v jq >/dev/null && command -v curl >/dev/null; } || { echo MISSING_TOOLS; exit 1; }
+   login_dir=$(mktemp -d "${TMPDIR:-/tmp}/filament-connect.XXXXXX") || exit 1
+   umask 077
+   login_log="$login_dir/login.log"
+   : > "$login_log" || exit 1
+   curl -fsSL --max-time 20 -o "$login_dir/filament-watch" "<watcher URL>" || exit 1
+   env -u FILAMENT_RECONNECT_TOKEN perl -MPOSIX -e 'setsid(); exec @ARGV' bash "$login_dir/filament-watch" login --server "<server URL>" "<home>" >"$login_log" 2>&1 </dev/null &
+   login_pid=$!
+   for i in $(seq 65); do
+     grep -qE '^(APPROVE |LOGIN_FAILED)' "$login_log" && break
+     kill -0 "$login_pid" 2>/dev/null || break
+     sleep 1
+   done
+   login_result=$(sed -n 's/^APPROVE //p; /^LOGIN_FAILED/p' "$login_log")
+   printf 'Login log: %s\n' "$login_log"
+   printf '%s\n' "${login_result:-LOGIN_FAILED Filament did not return a sign-in link.}"
    ```
 
    If it printed `MISSING_TOOLS`, then tell your user that filament-watch needs `jq` and `curl` (macOS 15 and later have both; on Linux, install them with the system's package manager), and stop.
-3. Send your user the link in one line: "If no browser opened, open this link and approve Filament: <link>"
-4. Wait for the approval, with a timeout of 6 minutes. It prints `SIGNED_IN` once the agent is signed in:
+3. Send your user the link in one line ("If no browser opened, open this link and approve Filament: <link>") and run the wait command in step 4 in the same turn.
+4. Wait for the approval with a timeout of 6 minutes. Replace `<login log>` with the path printed after `Login log:`. It prints `SIGNED_IN` once the agent is signed in:
 
    ```bash
-   for i in $(seq 72); do grep -q '^SIGNED_IN' /tmp/filament-<id>-login.txt && echo SIGNED_IN && break; grep '^LOGIN_FAILED' /tmp/filament-<id>-login.txt && break; sleep 5; done
+   for i in $(seq 72); do grep -q '^SIGNED_IN' "<login log>" && echo SIGNED_IN && break; grep '^LOGIN_FAILED' "<login log>" && break; sleep 5; done
    ```
 
-Never start a second sign-in while you wait for one: each approval claims an agent. If the wait printed `LOGIN_FAILED` or nothing, tell your user in one line that the sign-in didn't finish and that they can ask you here to sign **filament-<id>** in again; then run step 2 again. Start the agent only once it is signed in.
+Never start a second sign-in while you wait for one: each approval claims an agent. If either command printed `LOGIN_FAILED` or ended without the expected output, tell your user in one line why the sign-in didn't finish, using the reason and any retry guidance it printed. Ask them to tell you here when they're ready to sign **filament-<id>** in again. When they say so, run step 2 again. Start the agent only once it is signed in.
 
 ## 5. Start the agent
 
