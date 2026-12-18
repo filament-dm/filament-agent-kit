@@ -334,6 +334,11 @@ after). It never goes back. The same object is in `.filament-watch/first-run.jso
 while the session runs, for the desktop app's setup sheet to read without
 running `status`.
 
+If Claude Code rejects the first session for authentication, Watch sets
+`step` to `signed_out` and waits for the desktop app to remove that file
+after sign-in. For terminal logins and older apps it retries automatically
+after at least a minute, with the usual backoff.
+
 A failed session is also reported to Filament, so the agent's Status page
 there shows it, each status at most once in 10 minutes:
 
