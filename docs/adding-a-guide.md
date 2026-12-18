@@ -29,6 +29,22 @@ The short URL follows this naming convention; it does not read `guides.json`.
 The inventory allows other relative paths, but those do not automatically
 receive a matching short URL. Prefer the convention for a new guide.
 
+### Public setup files
+
+For a file under `filament-<provider>/` on this repository's `main` branch,
+use `https://api.filament.dm/_filament/agent-files/<provider>/<path>`.
+For example, `filament-claude-code/skills/filament-agent/SKILL.md` is
+[`claude-code/skills/filament-agent/SKILL.md`](https://api.filament.dm/_filament/agent-files/claude-code/skills/filament-agent/SKILL.md).
+Use the provider's usual API host. Muse uses `api.filament.im` and maps to
+`filament-muse/main/skill/` in its own repository.
+
+Download public files without credentials. Keep explicit branch or commit
+URLs for previews and pinned files. The proxy ignores query parameters.
+Only public paths with letters, digits, underscores, dots and hyphens in
+each segment work. Start each segment with a letter, digit or underscore.
+
+### Guide template
+
 Create `filament-example/EXAMPLE.md` with this starting structure. Replace the
 example date with today's UTC date and replace the bracketed descriptions with
 instructions tested on the harness:

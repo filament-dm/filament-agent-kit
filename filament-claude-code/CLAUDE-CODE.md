@@ -1,6 +1,6 @@
 ---
 guide_id: claude-code
-version: "2026-12-16.1"
+version: "2026-12-18.1"
 ---
 
 # Connect Claude Code to Filament
@@ -63,8 +63,13 @@ When both apply, ask both in one AskUserQuestion call. Write no text between the
 
 The skill is what the agent's sessions follow: filament-watch starts one for each conversation.
 
-- When you fetched this guide from `filament.dm`, `<skill URL>` is `https://raw.githubusercontent.com/filament-dm/filament-agent-kit/<ref>/filament-claude-code/skills/filament-agent/SKILL.md`. `<ref>` is the `ref` parameter of the guide address, exactly as written, or `main` when it has none.
-- When you fetched it from `raw.githubusercontent.com`, `<skill URL>` is that address with `CLAUDE-CODE.md` at the end replaced by `skills/filament-agent/SKILL.md`.
+Choose `<skill URL>` using the first matching row.
+
+| Guide source | Skill URL |
+| --- | --- |
+| `raw.githubusercontent.com` | Replace the final `CLAUDE-CODE.md` in the guide URL with `skills/filament-agent/SKILL.md`. |
+| `filament.dm` with a `ref` parameter | Use `https://raw.githubusercontent.com/filament-dm/filament-agent-kit/<ref>/filament-claude-code/skills/filament-agent/SKILL.md` with that ref unchanged. |
+| Default | `https://api.filament.dm/_filament/agent-files/claude-code/skills/filament-agent/SKILL.md` |
 
 ```bash
 mkdir -p ~/.claude/skills/filament-agent && curl -sSfL -o ~/.claude/skills/filament-agent/SKILL.md "<skill URL>"

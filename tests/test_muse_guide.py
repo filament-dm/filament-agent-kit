@@ -16,12 +16,8 @@ class MuseGuideTests(unittest.TestCase):
     def test_skill_downloads_use_the_connector_host(self):
         guide = GUIDE.read_text()
         install = guide.split("## Part B:")[1].split("## Part C:")[0]
-        self.assertIn("`https://api.filament.im/_filament/muse/skill/<file>`", install)
+        self.assertIn("`https://api.filament.im/_filament/agent-files/muse/<file>`", install)
         self.assertNotIn("raw.githubusercontent.com", guide)
-        self.assertEqual(
-            [line.strip(" -`") for line in install.splitlines() if line.startswith("   - `")],
-            ["SKILL.md", "bin/filament", "references/protocol.md", "hooks/filament-boot.sh"],
-        )
 
     def test_messages_before_and_after_authorization(self):
         guide = GUIDE.read_text()

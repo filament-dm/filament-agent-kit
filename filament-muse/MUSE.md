@@ -62,7 +62,7 @@ One approval of the credential covers this setup and every later run.
 ## Part B: install the skill
 
 1. Create `~/workspace/skills/filament/` with `bin/`, `references/` and `hooks/`.
-2. Fetch these four public files from `https://api.filament.im/_filament/muse/skill/<file>` without credentials. Once all four return HTTP 200, write each byte for byte to `~/workspace/skills/filament/<file>`. Do not edit them. Never change `CREDENTIAL_NAME`.
+2. Fetch these four public files from `https://api.filament.im/_filament/agent-files/muse/<file>` without credentials. Once all four return HTTP 200, write each byte for byte to `~/workspace/skills/filament/<file>`. Do not edit them. Never change `CREDENTIAL_NAME`.
    - `SKILL.md`
    - `bin/filament`
    - `references/protocol.md`
