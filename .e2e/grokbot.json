@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "note": "Quiet setup: nothing on Filament during setup, then one welcome message (greeting, Look around, avatar line). The guide gives the welcome's wording only as an example, so no text is checked.",
+  "ready": { "when": "first_message", "within_seconds": 900 },
+  "at_ready": { "bot_messages_max": 1 }
+}

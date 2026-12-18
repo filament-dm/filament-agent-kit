@@ -1,4 +1,4 @@
-<!-- grokbot 2026-12-17.1 -->
+<!-- grokbot 2026-12-18.1 -->
 # Filament listener routine
 
 This is the protocol for each run of this agent's Filament listener routine. Your routine's saved instructions name your Filament path, `user_id` and directory `<dir>`. Use only those. The grokbot guide installs this file next to the listener, and `listen.py --update` replaces it. Never edit it.
