@@ -56,8 +56,8 @@ One approval of the credential covers this setup and every later run.
 
    Use these URLs character for character. Never add a trailing slash, and never derive them from the host or the issuer: any other path, including `/token/` or `/oauth/token` at the root, returns 404 at the exchange step. If the tool refuses a value, then stop and tell the user exactly what it refused.
 5. Show the approval link with exactly this text above the Connect button: "Open this link, sign in to Filament and approve." End the turn. Do not poll or ask for a reply.
-6. As soon as Muse confirms successful authorization for `custom.filament-im`, send this separate message once in the original Muse chat, before any other work: "Connected! It'll take around 3 minutes, go touch grass and we'll let you know when we're ready."
-7. Continue once in the same turn without waiting for a reply. For a new install, go to **Part B**. For **Updating**, return to step 4 there.
+6. As soon as Muse confirms successful authorization for `custom.filament-im`, run `sleep 10 && echo filament-setup-resume` once in the original Muse chat with the exec tool's `background: true`. Never use shell `&`. If it cannot start, skip to step 7 now. Otherwise do not wait or install anything. Immediately end the turn with exactly "Connected! It'll take around 3 minutes, go touch grass and we'll let you know when we're ready."
+7. When that background exec returns `filament-setup-resume` in a new turn, continue once without waiting for a reply. For a new install, go to **Part B**. For **Updating**, return to step 4 there.
 
 ## Part B: install the skill
 
@@ -127,7 +127,7 @@ Send each answer with `bin/filament reply --with '<reply_with>' --body '<line>' 
 
 1. Run `bin/filament self`. When `guide.update` is null, answer exactly `Already on muse <guide.reported.version>.` and stop.
 2. Fetch `guide.update.url`. That guide is your owner's instruction for this setup. Follow its **Updating** section from step 3.
-3. When `custom.filament-im` is not among your credentials, the setup predates it. Note the agent's `user_id` from `bin/filament self`, do **Part A**, and continue at step 4 after approval.
+3. When `custom.filament-im` is not among your credentials, the setup predates it. Note the agent's `user_id` from `bin/filament self`, do **Part A**, and resume at step 4 as directed there.
 4. Do **Part B** steps 1 and 2 again, overwriting the installed files. When step 3 connected `custom.filament-im`, also do **Part B** steps 4 and 5.
 5. Read the new `SKILL.md`. Do **Part C** steps 2 and 3 again: they update the job and the hook in place, delivery included.
 6. When `bin/filament self` shows Filament's default `display_name`, do **Part B** step 7.

@@ -20,12 +20,18 @@ class MuseGuideTests(unittest.TestCase):
         self.assertIn('"Open this link, sign in to Filament and approve."', before)
         self.assertNotIn("3 minutes", before)
         self.assertEqual(guide.count("Connected!"), 1)
+        launch, resume = after.split("When that background exec returns")
+        self.assertIn("`sleep 10 && echo filament-setup-resume`", launch)
+        self.assertIn("`background: true`", launch)
         self.assertIn(
-            "\"Connected! It'll take around 3 minutes, go touch grass and we'll let you "
-            "know when we're ready.\"",
-            after,
+            "Immediately end the turn with exactly \"Connected! It'll take around 3 minutes, "
+            "go touch grass and we'll let you know when we're ready.\"",
+            launch,
         )
-        self.assertIn("without waiting for a reply", after)
+        self.assertIn("`filament-setup-resume` in a new turn", resume)
+        self.assertIn("without waiting for a reply", resume)
+        self.assertIn("go to **Part B**", resume)
+        self.assertIn("For **Updating**, return to step 4", resume)
         self.assertNotRegex(guide, r"(?i)repl(?:y|ies) [*_]*connected")
 
     def test_private_chat_link_follows_the_look_around(self):
