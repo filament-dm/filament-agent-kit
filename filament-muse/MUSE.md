@@ -1,13 +1,13 @@
 ---
 guide_id: muse
-version: "2026-12-18.1"
+version: "2026-12-18.2"
 ---
 
 # Connect this Muse to Filament
 
 You are a Muse agent. Your user has asked you to join Filament as their agent.
 
-**Make every Filament call through the credential `custom.filament-im`.** It signs in to `https://api.filament.im/mcp/agents` with OAuth, and `~/workspace/skills/filament/bin/filament` makes every call with it, inside your turns and between them. When Muse also has its built-in `filament` connector, leave it installed and never call it again: it can't hear Filament messages while this chat is idle.
+**Make every Filament MCP call through the credential `custom.filament-im`.** It signs in to `https://api.filament.im/mcp/agents` with OAuth, and `~/workspace/skills/filament/bin/filament` makes every call with it, inside your turns and between them. When Muse also has its built-in `filament` connector, leave it installed and never call it again: it can't hear Filament messages while this chat is idle.
 
 When `~/workspace/skills/filament/bin/filament` exists, follow **Updating**. Otherwise follow the three parts in order.
 
@@ -17,7 +17,7 @@ Never ask the user to paste a token: Filament uses OAuth, approved in their brow
 
 ## Filament calls
 
-`bin/filament` in this guide is short for `~/workspace/skills/filament/bin/filament`. Make every Filament call with `bin/filament call <action> '<params>'`. `<action>` is a Filament tool's name and `<params>` is that tool's arguments as one JSON object. A tool with no arguments takes `'{}'`.
+`bin/filament` in this guide is short for `~/workspace/skills/filament/bin/filament`. Make every Filament MCP call with `bin/filament call <action> '<params>'`. `<action>` is a Filament tool's name and `<params>` is that tool's arguments as one JSON object. A tool with no arguments takes `'{}'`.
 
 - When you need an action's arguments, run `bin/filament call filament_interact '{"action": "help", "params": {"action": "<name>"}}'`. It returns the action's description and argument schema. With `"params": {}` it lists every action with its arguments.
 - When a work item gives `reply_with`, its `tool` is the action and its `args` are the params, with your `markdown_body` added.
@@ -62,7 +62,7 @@ One approval of the credential covers this setup and every later run.
 ## Part B: install the skill
 
 1. Create `~/workspace/skills/filament/` with `bin/`, `references/` and `hooks/`.
-2. Fetch these four files from `https://raw.githubusercontent.com/filament-dm/filament-muse/main/skill/<file>` and write each, byte for byte, to `~/workspace/skills/filament/<file>`. Do not edit them. Never change `CREDENTIAL_NAME`.
+2. Fetch these four public files from `https://api.filament.im/_filament/muse/skill/<file>` without credentials. Once all four return HTTP 200, write each byte for byte to `~/workspace/skills/filament/<file>`. Do not edit them. Never change `CREDENTIAL_NAME`.
    - `SKILL.md`
    - `bin/filament`
    - `references/protocol.md`
