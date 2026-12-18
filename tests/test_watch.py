@@ -169,9 +169,11 @@ if args[:1] == ["mcp"]:
     config.write_text(json.dumps(data))
     sys.exit(0)
 prompt = value("-p") or ""
-error = os.environ.get("FAKE_ERROR")
+error = None if (fake / "signed-in").exists() else os.environ.get("FAKE_ERROR")
 if error and (prompt.startswith(("/filament:filament-agent ", "/filament-agent "))
               or (value("--output-format") == "json" and "steering dispatcher" not in prompt)):
+    if os.environ.get("FAKE_WARNING"):
+        print("Plugin warning", file=sys.stderr)
     # Claude Code reports a failure such as a lost login on stdout, not stderr.
     print(json.dumps({"type": "result", "is_error": True, "result": error}))
     sys.exit(1)
@@ -760,6 +762,19 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(len(self.claude_calls("work")), 1, self.log)
         self.assertNotIn("no claude command found", self.log)
 
+    def test_app_selected_desktop_claude_wins_over_standalone_on_path(self):
+        home, _ = self.desktop_claude("2.1.331", age=60)
+        self.claude.write_text("#!/bin/sh\nexit 9\n", newline="\n")
+        env = self.token_env()
+        del env["FILAMENT_WATCH_CLAUDE"]
+        env["PATH"] = str(self.claude.parent) + os.pathsep + env["PATH"]
+        env["FILAMENT_WATCH_PREFER_CLAUDE_DESKTOP"] = "1"
+        if not WINDOWS:
+            env["FILAMENT_WATCH_CLAUDE_DESKTOP"] = str(home)
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch(env)
+        self.assertEqual(len(self.claude_calls("work")), 1, self.log)
+
     def test_a_desktop_claude_without_its_own_sign_in_says_so(self):
         home, _ = self.desktop_claude("2.1.331", age=60)
         env = {**self.token_env(), **({} if WINDOWS else {"FILAMENT_WATCH_CLAUDE_DESKTOP": str(home)}),
@@ -919,6 +934,30 @@ class WatchTests(unittest.TestCase):
                         log.read_text() if log.exists() else "no log")
         self.assertIn("the first session ended before setup finished: Not logged in · Please run /login",
                       log.read_text())
+
+    @posix_only
+    def test_first_claude_auth_error_waits_for_login_then_resumes(self):
+        home = self.use_home(body=False)
+        env = {**self.token_env(), "FAKE_ERROR": "Not logged in · Please run /login", "FAKE_WARNING": "1"}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        self.start_watch(env)
+        step = home / ".filament-watch/first-run.json"
+        self.assertTrue(self.wait_for(lambda: step.exists() and json.loads(step.read_text())["step"] == "signed_out"))
+        time.sleep(2)
+        self.assertEqual(len(self.claude_calls("work")), 1)
+        (self.fake_dir / "signed-in").touch()
+        step.unlink()
+        self.assertTrue(self.wait_for(lambda: "first session done" in (self.state / "log").read_text()))
+        self.assertEqual(len(self.claude_calls("work")), 2)
+        self.assertFalse(step.exists())
+
+    @posix_only
+    def test_first_claude_non_auth_failure_still_retries(self):
+        self.use_home(body=False)
+        env = {**self.token_env(), "FAKE_ERROR": "stream disconnected"}
+        env.pop("FILAMENT_WATCH_EXIT_IDLE")
+        self.start_watch(env)
+        self.assertTrue(self.wait_for(lambda: len(self.claude_calls("work")) >= 2))
 
     def test_a_failed_first_codex_session_says_why_from_its_events(self):
         home = self.use_home(body=False)

@@ -305,7 +305,9 @@ file. Without an agent file, sessions learn who they are from `get_self`.
 the engine commands when they aren't on the path. With no `claude` on the
 path, as on a Mac with only the Claude desktop app, it runs the newest Claude
 Code that app holds, looked up again before every poll since the app's
-updates move it.
+updates move it. When only that copy is signed in, Filament sets
+`FILAMENT_WATCH_PREFER_CLAUDE_DESKTOP=1` so Watch looks there before the
+standalone CLI. An explicit `FILAMENT_WATCH_CLAUDE` still takes priority.
 
 ## Status
 
@@ -333,6 +335,11 @@ first turn has begun), `checking` (`get_self`, `get_backchannel` or
 after). It never goes back. The same object is in `.filament-watch/first-run.json`
 while the session runs, for the desktop app's setup sheet to read without
 running `status`.
+
+If Claude Code rejects the first session for authentication, Watch sets
+`step` to `signed_out` and waits for the desktop app to remove that file
+after sign-in. For terminal logins and older apps it retries automatically
+after at least a minute, with the usual backoff.
 
 A failed session is also reported to Filament, so the agent's Status page
 there shows it, each status at most once in 10 minutes:
