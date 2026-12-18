@@ -13,13 +13,19 @@ class MuseGuideTests(unittest.TestCase):
     def test_guide_fits_in_one_paste(self):
         self.assertLess(len(GUIDE.read_text()), PASTE_LIMIT)
 
-    def test_approval_does_not_require_a_reply(self):
+    def test_messages_before_and_after_authorization(self):
         guide = GUIDE.read_text()
+        connect = guide.split("## Part A:")[1].split("## Part B:")[0]
+        before, after = connect.split("Muse confirms successful authorization")
+        self.assertIn('"Open this link, sign in to Filament and approve."', before)
+        self.assertNotIn("3 minutes", before)
+        self.assertEqual(guide.count("Connected!"), 1)
         self.assertIn(
-            "Open this link, sign in to Filament and approve. It'll take around 3 minutes, "
-            "go touch grass and we'll let you know when we're ready",
-            guide,
+            "\"Connected! It'll take around 3 minutes, go touch grass and we'll let you "
+            "know when we're ready.\"",
+            after,
         )
+        self.assertIn("without waiting for a reply", after)
         self.assertNotRegex(guide, r"(?i)repl(?:y|ies) [*_]*connected")
 
     def test_private_chat_link_follows_the_look_around(self):

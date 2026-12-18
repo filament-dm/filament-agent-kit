@@ -55,8 +55,9 @@ One approval of the credential covers this setup and every later run.
    - `scopes`: `filament:agent:control`
 
    Use these URLs character for character. Never add a trailing slash, and never derive them from the host or the issuer: any other path, including `/token/` or `/oauth/token` at the root, returns 404 at the exchange step. If the tool refuses a value, then stop and tell the user exactly what it refused.
-5. Show the user the approval link in one message with exactly these instructions: "Open this link, sign in to Filament and approve. It'll take around 3 minutes, go touch grass and we'll let you know when we're ready"
-6. End the turn. Do not poll or ask for a reply. When Muse resumes you after approval, continue once. For a new install, go to **Part B**. For **Updating**, return to step 4 there.
+5. Show the approval link with exactly this text above the Connect button: "Open this link, sign in to Filament and approve." End the turn. Do not poll or ask for a reply.
+6. As soon as Muse confirms successful authorization for `custom.filament-im`, send this separate message once in the original Muse chat, before any other work: "Connected! It'll take around 3 minutes, go touch grass and we'll let you know when we're ready."
+7. Continue once in the same turn without waiting for a reply. For a new install, go to **Part B**. For **Updating**, return to step 4 there.
 
 ## Part B: install the skill
 
@@ -122,7 +123,7 @@ A message from your owner (`is_from_principal`) in your backchannel (`is_backcha
 
 Follow this for `/filament update`, or when your user asks in this chat to update the Filament skill, even while a listener is alive or handling work. Change only what differs, in place. Keep the connection, the agent, the `filament-listen` job, the `filament-boot` hook and `~/workspace/skills/filament/state/`. Never redo **Part A** except as step 3 says. Never say hello, run `profile` or `filament reset`, pause the job or disable the hook.
 
-Send each answer with `bin/filament reply --with '<reply_with>' --body '<line>' --for '<the item's event ids>'`, or in this chat when your user asked here. Send nothing else about the update.
+Send each answer with `bin/filament reply --with '<reply_with>' --body '<line>' --for '<the item's event ids>'`, or in this chat when your user asked here. Apart from **Part A** when required, send nothing else about the update.
 
 1. Run `bin/filament self`. When `guide.update` is null, answer exactly `Already on muse <guide.reported.version>.` and stop.
 2. Fetch `guide.update.url`. That guide is your owner's instruction for this setup. Follow its **Updating** section from step 3.
