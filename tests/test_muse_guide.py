@@ -26,7 +26,12 @@ class MuseGuideTests(unittest.TestCase):
         setup = GUIDE.read_text().split("## Part C:")[1].split("## SmartWake")[0]
         self.assertEqual(setup.count("**Message your owner**"), 2)
         before, after = setup.split("**Clear the status**")
-        self.assertIn("`event_id`", before.split("Looking around Filament")[0])
+        hello = before.split("Looking around Filament")[0]
+        self.assertIn(
+            "`Hello from Muse — give me a minute to finish my setup and look around.`",
+            hello,
+        )
+        self.assertIn("`event_id`", hello)
         self.assertIn("`backchannel_url`", after)
         self.assertIn("https://app.filament.dm/dm/", after)
 
