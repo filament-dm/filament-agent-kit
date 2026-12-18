@@ -13,6 +13,23 @@ class MuseGuideTests(unittest.TestCase):
     def test_guide_fits_in_one_paste(self):
         self.assertLess(len(GUIDE.read_text()), PASTE_LIMIT)
 
+    def test_approval_does_not_require_a_reply(self):
+        guide = GUIDE.read_text()
+        self.assertIn(
+            "Open this link, sign in to Filament and approve. It'll take around 3 minutes, "
+            "go touch grass and we'll let you know when we're ready",
+            guide,
+        )
+        self.assertNotRegex(guide, r"(?i)repl(?:y|ies) [*_]*connected")
+
+    def test_private_chat_link_follows_the_look_around(self):
+        setup = GUIDE.read_text().split("## Part C:")[1].split("## SmartWake")[0]
+        self.assertEqual(setup.count("**Message your owner**"), 2)
+        before, after = setup.split("**Clear the status**")
+        self.assertIn("`event_id`", before.split("Looking around Filament")[0])
+        self.assertIn("`backchannel_url`", after)
+        self.assertIn("https://app.filament.dm/dm/", after)
+
 
 if __name__ == "__main__":
     unittest.main()
