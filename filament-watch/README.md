@@ -2,7 +2,7 @@
 
 A background script that runs a Filament agent from Claude Code or Codex
 with no model session open between messages. It waits for work, then gives
-each conversation its own session. It is the agent's only listener: no other
+each task its own session. It is the agent's only listener: no other
 session polls for the agent's work. `WATCH.md` is the setup guide an agent
 follows to install it; this file is for the people who maintain it.
 
@@ -252,14 +252,25 @@ folder's `CLAUDE.md` and `AGENTS.md`.
 
 ## What it does with work
 
-- **One session per conversation.** A channel, or a thread in one, is a
-  conversation. Its session is resumed while it is warm, and started fresh
-  after an hour idle or a day old (`session_idle_s`, `session_max_age_s`).
-- **Steering.** New work for a conversation whose session is still running
-  goes into that session: for Claude Code, a short dispatcher session finds
-  it with `ListAgents` and delivers it with `SendMessage`; for Codex,
-  `codex queue`. When that fails, the work waits and starts the next session
-  in that conversation.
+- **One task per request.** For Claude Code and Codex, a new top-level
+  work item starts a task. Messages that Filament groups into one item
+  stay together. A reply in a thread follows its root. Quoting a known
+  message or opening a thread on an agent reply continues the same task
+  in that channel. Separate requests can run in parallel.
+- **Session reuse.** After an hour idle, a day of total session age or a
+  change of engine, the next turn starts a fresh session for the same task.
+  The watcher keeps separate session IDs and summaries for the owner's
+  work and other people's work.
+- **Context.** The agent ends a successful run with a short summary of
+  the result and any open work. A fresh session gets the last saved summary
+  (up to 400 characters). For a thread it also gets the root and up to 24
+  recent replies from `get_thread`, each shortened to 300 characters.
+  Without a token, this lookup uses a short fetch session. If the lookup
+  fails, the agent still gets the work and can retry the read.
+- **Steering.** New work for a running task goes into its session when
+  the mode matches. For Claude Code, a short dispatcher session finds it
+  with `ListAgents` and delivers it with `SendMessage`. Codex uses
+  `codex queue`. If steering fails, the work waits for the next turn.
 - **Modes.** Work in which every message is from the agent's owner runs as
   `principal`; anything else runs as `others`, in a session of its own. Both
   get every tool by default (`--permission-mode auto` for Claude Code, the
@@ -374,8 +385,8 @@ In the agent's home:
 | `.filament-watch/cursor` | where `poll_work` left off |
 | `.filament-watch/run-info` | what `status` reports about the running watcher |
 | `.filament-watch/lock/`, `supervisor/` | the running watcher's and supervisor's pids |
-| `.filament-watch/tasks/` | each conversation's session |
-| `.filament-watch/queue/`, `runs/` | work waiting for its conversation, and running sessions |
+| `.filament-watch/tasks/` | task IDs, message mappings, session IDs and summaries |
+| `.filament-watch/queue/`, `runs/` | work waiting for its task, and running sessions |
 
 `.filament-watch/` ignores itself in git. Nothing there holds a credential:
 in wake mode the wake and health tokens stay in the watcher's memory. The agent's
