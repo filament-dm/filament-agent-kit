@@ -171,7 +171,7 @@ if args[:1] == ["mcp"]:
 prompt = value("-p") or ""
 error = os.environ.get("FAKE_ERROR")
 if error and (prompt.startswith(("/filament:filament-agent ", "/filament-agent "))
-              or (value("--output-format") == "json" and "steering dispatcher" not in prompt)):
+              or "--session-id" in args or "--resume" in args):
     # Claude Code reports a failure such as a lost login on stdout, not stderr.
     print(json.dumps({"type": "result", "is_error": True, "result": error}))
     sys.exit(1)
@@ -203,7 +203,7 @@ if prompt.startswith(("/filament:filament-agent ", "/filament-agent ")):
             f"---\nserver: filament-{slug}\ndir: {os.getcwd()}\n---\n# {slug}\n")
         name_file.unlink(missing_ok=True)
     print(json.dumps({"type": "result", "is_error": False}))
-elif value("--output-format") == "stream-json":
+elif value("--output-format") == "stream-json" and "--no-session-persistence" in args:
     tool = (value("--allowedTools") or "").split("__")[-1]
     queue = sorted((fake / "fetch" / tool).glob("*.json")) if (fake / "fetch" / tool).is_dir() else []
     text = queue[0].read_text() if queue else json.dumps({"work": [], "cursor": None})
@@ -216,6 +216,7 @@ elif value("--output-format") == "stream-json":
 elif "steering dispatcher" in prompt:
     print(os.environ.get("FAKE_DISPATCH", "DELIVERED"))
 else:
+    print(json.dumps({"type": "system", "subtype": "init"}), flush=True)
     time.sleep(float(os.environ.get("FAKE_WORK_SECONDS", "0.3")))
     (fake / "done").mkdir(exist_ok=True)
     (fake / "done" / str(time.time())).write_text("")
@@ -569,7 +570,7 @@ class WatchTests(unittest.TestCase):
                 return "auth"
             if args[args.index("-p") + 1].startswith(("/filament:filament-agent ", "/filament-agent ")):
                 return "work"
-            if "stream-json" in args:
+            if "stream-json" in args and "--no-session-persistence" in args:
                 return "fetch"
             if "steering dispatcher" in args[args.index("-p") + 1]:
                 return "dispatcher"
@@ -586,6 +587,10 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(len(work), 1, self.log)
         args = work[0]
         self.assertIn("--session-id", args)
+        self.assertEqual(self.value(args, "--output-format"), "stream-json")
+        self.assertIn("--verbose", args)
+        end = json.loads((self.state / "audit.jsonl").read_text().splitlines()[-1])
+        self.assertEqual(end["cost_usd"], 0.01)
         self.assertEqual(self.value(args, "--permission-mode"), "auto")
         self.assertIn("Mode: principal", self.value(args, "-p"))
         self.assertIn("$e1", self.value(args, "-p"))
@@ -594,6 +599,84 @@ class WatchTests(unittest.TestCase):
         # The next poll passes the cursor, which acknowledges the work.
         polls = [c["arguments"] for c in self.server.calls if c["name"] == "poll_work"]
         self.assertEqual(polls[1].get("cursor"), "c1")
+
+    def test_run_limits_are_independent_of_session_reuse(self):
+        script = r"""
+        eval "$(sed -n '/^conf() {/,/^cli_dirs() {/p' "$1" | sed '$d')"
+        eval "$(sed -n '/^timeout_reason() {/,/^}/p' "$1")"
+        default_engine() { echo claude; }
+        read_login_path() { :; }
+        cli_bin() { echo fake; }
+        engine_bin() { echo fake; }
+        cli_on_path() { :; }
+        CONF=$2
+        read_config
+        echo "$TIMEOUT $IDLE_TIMEOUT $IDLE"
+        now() { echo 10000; }
+        timeout_reason "$3" 8200
+        echo 9999 > "$3.activity"
+        echo "active=$(timeout_reason "$3" 100)"
+        echo 8201 > "$3.activity"
+        echo "before=$(timeout_reason "$3" 100)"
+        echo 8200 > "$3.activity"
+        timeout_reason "$3" 100
+        echo 'timeout_s=60' >> "$CONF"
+        read_config
+        echo 9999 > "$3.activity"
+        timeout_reason "$3" 9940
+        echo 'timeout_s=0' >> "$CONF"
+        echo 'idle_timeout_s=0' >> "$CONF"
+        read_config
+        echo "off=$(timeout_reason "$3" 100)"
+        """
+        proc = run([BASH, "-c", script, "-", msys(self.watch), msys(self.conf), msys(self.fake_dir / "test")],
+                   env=self.env, text=True, timeout=30 * SLOW)
+        idle = "idle for 1800s without a tool starting or finishing"
+        self.assertEqual(proc.stdout.splitlines(), [
+            "0 1800 3600", idle, "active=", "before=", idle,
+            "reached the 60s runtime limit", "off="], proc.stderr)
+
+    def test_only_tool_boundaries_reset_the_idle_clock(self):
+        cases = {
+            "claude": [
+                {"type": "assistant", "message": {"content": [{"type": "tool_use"}]}},
+                {"type": "user", "message": {"content": [{"type": "tool_result"}]}},
+            ],
+            "codex": [{"type": phase, "item": {"type": tool}}
+                      for phase in ("item.started", "item.completed")
+                      for tool in ("command_execution", "mcp_tool_call", "file_change", "web_search")],
+        }
+        noise = [{"type": "assistant", "message": {"content": [{"type": "text"}]}},
+                 {"type": "item.completed", "item": {"type": "agent_message"}},
+                 {"type": "item.updated", "item": {"type": "command_execution"}},
+                 {"type": "system", "subtype": "init"}]
+        script = r"""
+        eval "$(sed -n '/^session_events() {/,/^}/p' "$1")"
+        ENGINE=$2
+        session_events "$3" primary < "$3.input"
+        """
+        for engine, events in cases.items():
+            with self.subTest(engine=engine):
+                base = self.fake_dir / engine
+                stream = [*events, *noise, {"type": "result", "is_error": False}]
+                base.with_suffix(".input").write_text("".join(json.dumps(e) + "\n" for e in stream))
+                proc = run([BASH, "-c", script, "-", msys(self.watch), engine, msys(base)],
+                           env=self.env, text=True, timeout=30 * SLOW)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                stamps = base.with_suffix(".activity").read_text().splitlines()
+                self.assertEqual(len(stamps), len(events))
+                self.assertTrue(all(int(t) > 0 for t in stamps))
+                saved = [json.loads(line) for line in base.with_suffix(".out").read_text().splitlines()]
+                self.assertEqual(saved, stream if engine == "codex" else stream[-1:])
+
+    def test_stalled_work_stops_and_reports_why(self):
+        self.conf.write_text(self.conf.read_text() + "timeout_s=0\nidle_timeout_s=1\n", newline="\n")
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch({**self.token_env(), "FAKE_WORK_SECONDS": "15"})
+        self.assertFalse((self.fake_dir / "done").exists(), self.log)
+        failure = json.loads((self.state / "last-failure").read_text())
+        self.assertIn("idle for 1s", failure["reason"])
+        self.assertFalse(list((self.state / "runs").glob("*.timeout")))
 
     def test_the_token_never_reaches_a_claude_session(self):
         self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]

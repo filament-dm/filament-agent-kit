@@ -293,11 +293,19 @@ folder's `CLAUDE.md` and `AGENTS.md`.
 | `principal_permission` | `auto` | Claude Code permission mode for the owner's work |
 | `others_permission` | `auto` | Claude Code permission mode for everyone else's work; `filament-only` limits it to the agent's Filament tools (Claude Code and Codex) |
 | `max_parallel` | `3` | work sessions at once |
-| `timeout_s` | `1800` | a work session is stopped after this |
+| `timeout_s` | `0` | maximum total seconds per run (`0` means unlimited) |
+| `idle_timeout_s` | `1800` | seconds without a tool starting or finishing before the watcher stops the run (`0` disables this check) |
 | `session_idle_s` | `3600` | idle time before a conversation starts afresh |
 | `session_max_age_s` | `86400` | age before a conversation starts afresh |
 | `steer` | `on` | `off` queues new work instead of steering |
 | `reactions` | `off` | `on` starts sessions for reactions too |
+
+For Claude Code and Codex, both timers start at launch, including during
+first setup. Each tool start or finish resets the idle timer. Output from
+a running command doesn't reset it. If a single tool call can take more
+than 30 minutes, raise `idle_timeout_s`. A positive `timeout_s` still stops
+a busy run at the configured limit. `session_idle_s` only affects whether
+the next message resumes the conversation.
 
 Missing `agent`, `server`, `engine` or `dir` are written in from the agent
 file. Without an agent file, sessions learn who they are from `get_self`.
