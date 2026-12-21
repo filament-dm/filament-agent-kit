@@ -217,6 +217,13 @@ elif "steering dispatcher" in prompt:
     print(os.environ.get("FAKE_DISPATCH", "DELIVERED"))
 else:
     print(json.dumps({"type": "system", "subtype": "init"}), flush=True)
+    if os.environ.get("FAKE_REPLY_ID"):
+        print(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "send", "name": "mcp__filament-tester__reply_in_thread"}]}}), flush=True)
+        reply = json.dumps({"event_id": os.environ["FAKE_REPLY_ID"]})
+        print(json.dumps({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "send", "content": [{"type": "text", "text": reply}]}]}}),
+              flush=True)
     time.sleep(float(os.environ.get("FAKE_WORK_SECONDS", "0.3")))
     (fake / "done").mkdir(exist_ok=True)
     (fake / "done" / str(time.time())).write_text("")
@@ -227,6 +234,7 @@ else:
                           "result": os.environ.get("FAKE_API_RESULT", "You've hit your limit")}))
         sys.exit(1)
     print(json.dumps({"type": "result", "is_error": False, "total_cost_usd": 0.01,
+                      "result": os.environ.get("FAKE_SUMMARY", ""),
                       "session_id": value("--session-id") or value("--resume")}))
 '''
 
@@ -323,6 +331,7 @@ class FakeFilament:
         self.initialized_status = 202
         # Tools answered as a server without them answers: unknown tool.
         self.missing_tools = set()
+        self.threads = {}
         # Reports to the health endpoint, and what it answers.
         self.healths = []
         self.health_status = 200
@@ -455,6 +464,8 @@ class FakeFilament:
                 elif params["name"] in fake.missing_tools:
                     return self._send(200, {"jsonrpc": "2.0", "id": body["id"], "error": {
                         "code": -32602, "message": f"Unknown tool: {params['name']}"}})
+                elif params["name"] == "get_thread":
+                    result = fake.threads.get(params["arguments"]["message_id"], {})
                 elif params["name"] == "get_self":
                     result = {"user_id": fake.granted_user_id}
                 else:
@@ -902,10 +913,104 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(self.value(args, "--allowedTools"), "mcp__filament-tester")
         self.assertIn("Mode: others, filament-only", self.value(args, "-p"))
 
+    def task_ids(self):
+        events = (json.loads(line) for line in (self.state / "audit.jsonl").read_text().splitlines())
+        return [e["task_id"] for e in events if e["event"] == "session"]
+
+    def deliver(self, *items, **env):
+        self.server.batches = [{"result": {"work": items, "cursor": "next"}}]
+        proc = self.run_watch({**self.token_env(), **env})
+        self.assertEqual(proc.returncode, 0, self.log)
+
+    def test_task_follows_the_request_and_agent_reply_across_resets(self):
+        self.deliver(message_item("$request"), FAKE_REPLY_ID="$answer", FAKE_SUMMARY="Done.\nOpen: tests")
+        task = self.state / "tasks" / self.task_ids()[0]
+
+        def expire():
+            task.write_text(re.sub(r"used_principal=\d+", "used_principal=1", task.read_text()), newline="\n")
+
+        expire()
+        self.server.threads["$answer"] = {
+            "root": {"event_id": "$answer", "body": "the answer"},
+            "replies": [{"event_id": f"$r{i}", "body": f"reply-{i:02}"} for i in range(30)]}
+        self.deliver(message_item("$more", thread="$answer"), FAKE_SUMMARY="Tests passed")
+        expire()
+        self.deliver(message_item("$last", thread="$request"))
+        first, second, third = self.claude_calls("work")
+        self.assertEqual(len(set(self.task_ids())), 1)
+        self.assertNotEqual(self.value(first, "--session-id"), self.value(second, "--session-id"))
+        prompt = self.value(second, "-p")
+        self.assertIn("Done. Open: tests", prompt)
+        self.assertIn("the answer", prompt)
+        self.assertIn("reply-06", prompt)
+        self.assertIn("reply-29", prompt)
+        self.assertNotIn("reply-05", prompt)
+        self.assertIn("Tests passed", self.value(third, "-p"))
+        self.assertIn("Thread history unavailable", self.value(third, "-p"))
+
+    def test_task_distinguishes_top_level_requests_and_scopes_replies_to_the_channel(self):
+        self.deliver(message_item("$a"), message_item("$b"))
+        a, b = self.task_ids()
+        self.assertNotEqual(a, b)
+        self.assertEqual(len(list((self.state / "runs").glob("*.last.out"))), 1)
+        self.deliver(message_item("$c", thread="$a"), message_item("$d", room="!else:x", thread="$a"))
+        self.assertEqual(self.task_ids()[2], a)
+        self.assertNotIn(self.task_ids()[3], [a, b])
+        self.assertEqual((self.state / "cursor").read_text().strip(), "next")
+
+    def test_task_summaries_stay_in_their_mode_and_survive_failure(self):
+        self.deliver(message_item("$a"), FAKE_SUMMARY="owner only")
+        self.deliver(message_item("$b", thread="$a", principal=False), FAKE_SUMMARY="other work")
+        self.assertNotIn("owner only", self.value(self.claude_calls("work")[-1], "-p"))
+        self.deliver(message_item("$c", thread="$a"), FAKE_ERROR="broken")
+        self.deliver(message_item("$d", thread="$a"))
+        prompt = self.value(self.claude_calls("work")[-1], "-p")
+        self.assertIn("owner only", prompt)
+        self.assertNotIn("other work", prompt)
+        self.assertNotIn("broken", prompt)
+
+    def test_task_codex_send_and_summary_follow_a_quote(self):
+        self.conf.write_text("agent=tester\nserver=filament-tester\nengine=codex\n", newline="\n")
+        codex = self.fake_dir.parent / "codex"
+        codex.write_text("""#!/usr/bin/env python3
+import json, sys
+if sys.argv[1] != 'exec':
+    sys.exit(0)
+print(json.dumps({'type':'thread.started', 'thread_id':'t1'}))
+print(json.dumps({'type':'item.completed', 'item':{'type':'mcp_tool_call', 'server':'filament-tester',
+    'tool':'post_message', 'result':{'content':[{'type':'text','text':json.dumps({'event_id':'$sent'})}]}}}))
+print(json.dumps({'type':'item.completed', 'item':{'type':'agent_message', 'text':'waiting on CI'}}))
+""", newline="\n")
+        codex.chmod(0o755)
+        self.deliver(message_item("$first"), FILAMENT_WATCH_CODEX=str(codex))
+        self.conf.write_text(self.conf.read_text().replace("engine=codex", "engine=claude"), newline="\n")
+        follow = message_item("$follow")
+        follow["messages"][0]["quote"] = {"event_id": "$sent"}
+        self.deliver(follow)
+        self.assertEqual(len(set(self.task_ids())), 1)
+        work, = self.claude_calls("work")
+        self.assertIn("--session-id", work)
+        self.assertIn("waiting on CI", self.value(work, "-p"))
+
+    def test_task_fetches_thread_history_through_the_wake_transport(self):
+        self.wake_with_health()
+        fetch = self.fake_dir / "fetch"
+        (fetch / "poll_work/1.json").write_text(json.dumps({
+            "work": [message_item("$follow", thread="$root"), message_item("$other")], "cursor": "next"}))
+        (fetch / "get_thread").mkdir()
+        (fetch / "get_thread/1.json").write_text(json.dumps(
+            {"root": {"event_id": "$root", "body": "thread background"}, "replies": []}))
+        self.run_watch(self.env)
+        prompts = [self.value(args, "-p") for args in self.claude_calls("work")]
+        self.assertEqual(len(prompts), 2, self.log)
+        self.assertEqual(sum("thread background" in p for p in prompts), 1)
+        self.assertTrue(any("$other" in p and "thread background" not in p for p in prompts))
+        self.assertEqual((self.state / "cursor").read_text().strip(), "next")
+
     def test_the_same_conversation_resumes_its_session(self):
         self.server.batches = [
             {"result": {"work": [message_item("$e1")], "cursor": "c1"}},
-            {"after_sessions": 1, "result": {"work": [message_item("$e2")], "cursor": "c2"}},
+            {"after_sessions": 1, "result": {"work": [message_item("$e2", thread="$e1")], "cursor": "c2"}},
         ]
         self.run_watch(self.token_env())
         first, second = self.claude_calls("work")
@@ -917,7 +1022,7 @@ class WatchTests(unittest.TestCase):
         self.server.batches = [
             {"result": {"work": [message_item("$e1")], "cursor": "c1"}},
             {"after_sessions": 1, "hold": True,
-             "result": {"work": [message_item("$e2")], "cursor": "c2"}},
+             "result": {"work": [message_item("$e2", thread="$e1")], "cursor": "c2"}},
         ]
         self.run_watch(self.token_env())
         self.assertEqual(len(self.claude_calls("work")), 2, self.log)
@@ -929,8 +1034,8 @@ class WatchTests(unittest.TestCase):
         self.server.batches = [
             {"result": {"work": [message_item("$e1")], "cursor": "c1"}},
             {"after_sessions": 1, "result": {"work": [
-                message_item("$e2", principal=False)], "cursor": "c2"}},
-            {"after_sessions": 2, "result": {"work": [message_item("$e3")], "cursor": "c3"}},
+                message_item("$e2", thread="$e1", principal=False)], "cursor": "c2"}},
+            {"after_sessions": 2, "result": {"work": [message_item("$e3", thread="$e1")], "cursor": "c3"}},
         ]
         self.run_watch(self.token_env())
         owner, other, owner_again = self.claude_calls("work")
@@ -1203,7 +1308,7 @@ class WatchTests(unittest.TestCase):
         env = {**self.token_env(), "FAKE_WORK_SECONDS": str(3 * SLOW)}
         self.server.batches = [
             {"result": {"work": [message_item("$e1")], "cursor": "c1"}},
-            {"result": {"work": [message_item("$e2")], "cursor": "c2"}},
+            {"result": {"work": [message_item("$e2", thread="$e1")], "cursor": "c2"}},
         ]
         self.run_watch(env)
         self.assertEqual(len(self.claude_calls("work")), 1, self.log)
@@ -1221,7 +1326,7 @@ class WatchTests(unittest.TestCase):
         env = {**self.token_env(), "FAKE_WORK_SECONDS": str(2 * SLOW), "FAKE_DISPATCH": "NOSIBLING"}
         self.server.batches = [
             {"result": {"work": [message_item("$e1")], "cursor": "c1"}},
-            {"result": {"work": [message_item("$e2")], "cursor": "c2"}},
+            {"result": {"work": [message_item("$e2", thread="$e1")], "cursor": "c2"}},
         ]
         self.run_watch(env)
         first, second = self.claude_calls("work")

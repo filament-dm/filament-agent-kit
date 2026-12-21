@@ -3,7 +3,7 @@
 You are Claude Code or Codex. Your user has a Filament agent that runs on
 this computer, and wants it to run under filament-watch: a small background
 script that waits for work without spending anything and starts a session
-only when a message arrives, one per conversation. It is the agent's only
+only when a message arrives, one per task. It is the agent's only
 listener. Every agent's watcher runs from `~/.filament/bin/filament-watch`,
 and keeps the agent's settings and state in the agent's home,
 `~/.filament/agents/<id>/`.
