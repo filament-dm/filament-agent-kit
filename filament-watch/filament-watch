@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-15.1"
+WATCH_VERSION="2026-12-21.2"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -442,6 +442,11 @@ read_config() {
   MODEL=$(conf model "")
   FETCH_MODEL=$(conf fetch_model haiku)
   PRINCIPAL_PERMISSION=$(conf principal_permission auto)
+  CODEX_PRINCIPAL_SANDBOX=$(conf codex_principal_sandbox workspace-write)
+  case $CODEX_PRINCIPAL_SANDBOX in
+    read-only | workspace-write | danger-full-access) ;;
+    *) log "invalid codex_principal_sandbox; using workspace-write"; CODEX_PRINCIPAL_SANDBOX=workspace-write ;;
+  esac
   OTHERS_PERMISSION=$(conf others_permission auto)
   MAX_PARALLEL=$(conf_n max_parallel 3)
   TIMEOUT=$(conf_n timeout_s 1800)
@@ -1064,7 +1069,9 @@ $prompt"; }
       cmd=("${AGENT_ENV[@]}" "$bin" exec)
       [ "$fresh" = no ] && cmd+=(resume "$sid")
       cmd+=(--json --skip-git-repo-check)
-      if [ "$mode" != principal ] && [ "$OTHERS_PERMISSION" = filament-only ]; then
+      if [ "$mode" = principal ] && [ "$CODEX_PRINCIPAL_SANDBOX" != workspace-write ]; then
+        cmd+=(-c "sandbox_mode=\"$CODEX_PRINCIPAL_SANDBOX\"")
+      elif [ "$mode" != principal ] && [ "$OTHERS_PERMISSION" = filament-only ]; then
         cmd+=(-c 'sandbox_mode="read-only"')
       else
         while IFS= read -r line; do cmd+=("$line"); done < <(codex_write_args)

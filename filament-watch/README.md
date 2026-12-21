@@ -291,6 +291,7 @@ folder's `CLAUDE.md` and `AGENTS.md`.
 | `model` | the engine's own | model for work sessions |
 | `fetch_model` | `haiku` | model for fetch and steering sessions (Claude Code) |
 | `principal_permission` | `auto` | Claude Code permission mode for the owner's work |
+| `codex_principal_sandbox` | `workspace-write` | Codex sandbox for the owner's work. Accepts `read-only`, `workspace-write` or `danger-full-access`. Invalid values fall back to `workspace-write`. |
 | `others_permission` | `auto` | Claude Code permission mode for everyone else's work; `filament-only` limits it to the agent's Filament tools (Claude Code and Codex) |
 | `max_parallel` | `3` | work sessions at once |
 | `timeout_s` | `1800` | a work session is stopped after this |
@@ -298,6 +299,13 @@ folder's `CLAUDE.md` and `AGENTS.md`.
 | `session_max_age_s` | `86400` | age before a conversation starts afresh |
 | `steer` | `on` | `off` queues new work instead of steering |
 | `reactions` | `off` | `on` starts sessions for reactions too |
+
+Set `codex_principal_sandbox=danger-full-access` only if you trust the agent
+to run shell commands with your account's full access. It disables the Codex
+sandbox for new and resumed owner sessions, including requests in shared
+channels. Mixed batches and other senders keep their existing permissions.
+Setup and polling are unchanged. A running session keeps its sandbox until
+it ends.
 
 Missing `agent`, `server`, `engine` or `dir` are written in from the agent
 file. Without an agent file, sessions learn who they are from `get_self`.
