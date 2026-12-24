@@ -254,8 +254,19 @@ sys.stdin.read()
 
 FAKE_CODEX = r'''#!/usr/bin/env python3
 import json, os, sys
-# Codex reports a failed turn in its --json events on stdout.
+from pathlib import Path
+if sys.argv[1] != "exec":
+    sys.exit(0)
+fake = Path(os.environ["FAKE_DIR"])
+with (fake / "codex.jsonl").open("a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\n")
 print(json.dumps({"type": "thread.started", "thread_id": "t1"}))
+if "FAKE_ERROR" not in os.environ:
+    print(json.dumps({"type": "turn.completed"}))
+    (fake / "done").mkdir(exist_ok=True)
+    (fake / "done" / str(os.getpid())).touch()
+    sys.exit(0)
+# Codex reports a failed turn in its --json events on stdout.
 error = {"message": os.environ["FAKE_ERROR"]}
 if os.environ.get("FAKE_CODEX_CODE"):
     error["code"] = os.environ["FAKE_CODEX_CODE"]
@@ -1089,6 +1100,64 @@ class WatchTests(unittest.TestCase):
         script = self.failure_kind_script() + 'for said in "$@"; do failure_kind "$said"; done'
         got = run([BASH, "-c", script, "-", *cases], env=self.env, text=True, timeout=30 * SLOW).stdout.split()
         self.assertEqual(dict(zip(cases, got)), cases)
+
+    def codex_work(self, settings, *items):
+        self.conf.write_text(self.conf.read_text().replace("engine=claude", "engine=codex") + settings)
+        codex = self.fake_dir.parent / "codex"
+        codex.write_text(FAKE_CODEX, newline="\n")
+        codex.chmod(0o755)
+        self.server.batches = [
+            {"after_sessions": i, "hold": True, "result": {"work": [item], "cursor": f"c{i}"}}
+            for i, item in enumerate(items)
+        ]
+        self.run_watch({**self.token_env(), "FILAMENT_WATCH_CODEX": str(codex)})
+        return [json.loads(line) for line in (self.fake_dir / "codex.jsonl").read_text().splitlines()]
+
+    def test_codex_principal_sandbox_defaults_to_workspace_write(self):
+        (args,) = self.codex_work("", message_item("$e1"))
+        self.assertIn('sandbox_mode="workspace-write"', args)
+        self.assertIn("sandbox_workspace_write.network_access=true", args)
+        self.assertTrue(any(a.startswith("sandbox_workspace_write.writable_roots=") for a in args))
+
+    def test_codex_auto_uses_workspace_write(self):
+        (args,) = self.codex_work("principal_permission=auto\n", message_item("$e1"))
+        self.assertIn('sandbox_mode="workspace-write"', args)
+        self.assertNotIn("invalid principal_permission", self.log)
+
+    def test_claude_uses_its_own_principal_permission_mode(self):
+        self.conf.write_text(self.conf.read_text() + "principal_permission=acceptEdits\n")
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch(self.token_env())
+        (args,) = self.claude_calls("work")
+        self.assertEqual(self.value(args, "--permission-mode"), "acceptEdits")
+        self.assertNotIn("invalid principal_permission", self.log)
+
+    def test_codex_invalid_principal_sandbox_falls_back(self):
+        (args,) = self.codex_work("principal_permission=bypassPermissions\n", message_item("$e1"))
+        self.assertIn('sandbox_mode="workspace-write"', args)
+        self.assertIn("invalid principal_permission for Codex", self.log)
+
+    def test_codex_principal_can_choose_read_only(self):
+        (args,) = self.codex_work("principal_permission=read-only\n", message_item("$e1"))
+        self.assertIn('sandbox_mode="read-only"', args)
+        self.assertFalse(any(a.startswith("sandbox_workspace_write.") for a in args))
+
+    def test_codex_full_access_only_for_fresh_and_resumed_owner_work(self):
+        mixed = message_item("$e2")
+        mixed["messages"].extend(message_item("$x", principal=False)["messages"])
+        first, other, resumed = self.codex_work("principal_permission=danger-full-access\n",
+                                                message_item("$e1"), mixed, message_item("$e3"))
+        self.assertEqual(resumed[:3], ["exec", "resume", "t1"])
+        self.assertNotIn("resume", other)
+        for args in (first, resumed):
+            self.assertEqual([a for a in args if a.startswith("sandbox")], ['sandbox_mode="danger-full-access"'])
+        self.assertIn('sandbox_mode="workspace-write"', other)
+        self.assertNotIn('sandbox_mode="danger-full-access"', other)
+
+    def test_codex_full_access_preserves_filament_only_for_others(self):
+        (args,) = self.codex_work("principal_permission=danger-full-access\nothers_permission=filament-only\n",
+                                  message_item("$e1", principal=False))
+        self.assertEqual([a for a in args if a.startswith("sandbox")], ['sandbox_mode="read-only"'])
 
     def test_a_codex_turn_failed_code_decides_and_says_openai(self):
         self.conf.write_text(self.conf.read_text().replace("engine=claude", "engine=codex"))
@@ -2402,6 +2471,13 @@ class PiTests(unittest.TestCase):
                 return True
             time.sleep(0.1)
         return False
+
+    def test_pi_warns_instead_of_giving_everyone_the_principal_permission(self):
+        (self.folder / "filament-watch.conf").write_text("engine=pi\nprincipal_permission=danger-full-access\n")
+        self.begin(foreground=True)
+        self.assertTrue(self.wait_for(lambda: self.started()))
+        self.assertEqual(self.started()[0]["args"], ["--mode", "rpc"])
+        self.assertIn("Pi ignores principal_permission", (self.folder / ".filament-watch/log").read_text())
 
     def test_it_runs_pi_on_the_folders_agent_directory(self):
         self.begin()
