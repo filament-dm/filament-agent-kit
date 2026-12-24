@@ -1,6 +1,6 @@
 ---
 guide_id: muse
-version: "2026-12-18.1"
+version: "2026-12-24.1"
 ---
 
 # Connect this Muse to Filament
@@ -83,7 +83,7 @@ One approval of the credential covers this setup and every later run.
    2. Stop any running listener: `pkill -f '[s]kills/filament/bin/filament listen'`.
    3. Send the side chat, with `chat.send_message`, exactly: "You are the Filament side chat. Follow the Side chat section of ~/workspace/skills/filament/SKILL.md." In the side chat itself, follow that section instead.
    4. Run `bin/filament ensure` every few seconds, for up to a minute, until it prints `alive` or `handling` with role `frontdoor`. If not, look in the side chat for a pending approval or an error, fix it and send step 3 once more. If it still fails, start the listener from this chat per the **Front door** section of `SKILL.md`, tell the user the indicator will show here, and record that fallback in `~/AGENTS.md`. Setup is not done until its last step.
-2. Create the backstop: a scheduled job named `filament-listen` that runs every 1 minute, or at the smallest interval the scheduler allows, delivering to the side chat. When the job already exists, replace its body, interval and delivery in place and never create a second job. Its body follows the **Job contract** section of `SKILL.md` exactly, plus the **Filament commands** section of this guide, verbatim. The job messages the user only in the cases the contract names and does no goal, tracking or memory bookkeeping.
+2. Schedule the `filament-listen` backstop to run every 5 minutes and deliver to the side chat. When the job already exists, replace its body, interval and delivery in place and never create a second job. Its body follows the **Job contract** section of `SKILL.md` exactly, plus the **Filament commands** section of this guide, verbatim. The job messages the user only in the cases the contract names and does no goal, tracking or memory bookkeeping.
 3. Create the recovery hook `filament-boot`, delivering to the side chat (surface `side_chat`, its `chat_id`). When it already exists, update it in place with the steps below and never create a second hook. It restarts the front door after Muse replaces this VM, one to three times a day, and whenever the front door has been down for 90 seconds. The script reads local state only.
    1. Copy `~/workspace/skills/filament/hooks/filament-boot.sh` to `~/hooks/scripts/filament-boot.sh` and make it executable.
    2. Call `hooks.add` with id `filament-boot`, that script path, `poll_interval_secs` 5, that delivery and this prompt verbatim: "You are the filament-boot recovery worker, woken because the VM was replaced (event vm_replaced) or no live Filament frontdoor has been seen for 90 seconds (event listener_down, whose payload carries notify). Run `~/workspace/skills/filament/bin/filament ensure`. If it reports alive or handling with role frontdoor, or paused, end quietly with nothing_to_do. Otherwise do NOT start the listener yourself: background processes a worker starts are reaped when it ends. Return a short notification for the Filament side chat with the event, the payload's down_since or uptime, the ensure output and notify, saying it should start a fresh front-door listener with the runtime's background exec per the Front door section of ~/workspace/skills/filament/SKILL.md. Do not post anything on Filament."
