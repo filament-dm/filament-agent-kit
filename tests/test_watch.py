@@ -1171,6 +1171,36 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(report, {"status": "out_of_credits", "reason": "stream disconnected",
                                   "provider": "openai"}, self.log)
 
+    def test_a_dropped_codex_stream_says_the_connection_was_lost(self):
+        self.conf.write_text(self.conf.read_text().replace("engine=claude", "engine=codex"))
+        codex = self.fake_dir.parent / "codex"
+        codex.write_text(FAKE_CODEX, newline="\n")
+        codex.chmod(0o755)
+        said = ("ERROR codex_core::tools::router: error=gRPC code-mode execution outcome failed: "
+                "message: \"h2 protocol error: error reading a body from connection\"")
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        self.run_watch({**self.token_env(), "FILAMENT_WATCH_CODEX": str(codex), "FAKE_ERROR": said})
+        (note,) = self.principal_notes()
+        self.assertIn("Codex lost its connection to OpenAI", note)
+        self.assertIn("not Filament", note)
+        self.assertIn("h2 protocol error", note)
+        self.assertEqual([r["status"] for r in self.health_reports()], ["session_failing"], self.log)
+
+    def test_connection_lost_matches_only_dropped_streams(self):
+        cases = {
+            "h2 protocol error: error reading a body from connection": "lost",
+            'Io(Custom { kind: BrokenPipe, error: "stream closed because of a broken pipe" })': "lost",
+            "stream disconnected before completion: Transport error": "lost",
+            "Connection reset by peer (os error 54)": "lost",
+            "API Error: 529 Overloaded": "other",
+            "Connection refused (os error 111)": "other",
+            "something broke": "other",
+        }
+        script = (f"eval \"$(sed -n '/^connection_lost() {{/,/^}}/p' '{msys(self.watch)}')\"; "
+                  'for said in "$@"; do connection_lost "$said" && echo lost || echo other; done')
+        got = run([BASH, "-c", script, "-", *cases], env=self.env, text=True, timeout=30 * SLOW).stdout.split()
+        self.assertEqual(dict(zip(cases, got)), cases)
+
     def test_a_session_that_succeeds_reports_nothing(self):
         self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
         self.run_watch(self.token_env())
