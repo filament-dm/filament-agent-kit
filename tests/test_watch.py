@@ -180,6 +180,28 @@ if prompt.startswith(("/filament:filament-agent ", "/filament-agent ")):
     name_file = Path(".filament-agent-name")
     slug = prompt.split(" ", 1)[1].strip()
     home_file = Path(os.environ["FILAMENT_AGENTS_DIR"], slug, "filament-agent.md")
+    mode = os.environ.get("FAKE_FIRST_RUN")
+    if mode in ("greeted", "signed_out_once"):
+        attempt = fake / "first-attempt"
+        first = not attempt.exists()
+        attempt.touch()
+        if mode == "signed_out_once" and first:
+            print(json.dumps({"type": "result", "is_error": True,
+                              "result": "Not logged in. Please run /login"}))
+            sys.exit(1)
+        if mode == "greeted" or not first:
+            with (fake / "hellos").open("a") as log:
+                log.write("hello\n")
+            print(json.dumps({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "hello", "name": "mcp__filament-tester__post_message"}]}}))
+            print(json.dumps({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "hello", "content": [
+                    {"type": "text", "text": json.dumps({"event_id": "$hello"})}]}]}}))
+        if first or (home_file.exists() and "## Standing instructions" in home_file.read_text()):
+            if home_file.exists():
+                (fake / "first-session-file").write_text(home_file.read_text())
+            print(json.dumps({"type": "result", "is_error": False}))
+            sys.exit(0)
     if os.environ.get("FAKE_FIRST_RUN_SECONDS"):
         # Streams its first events, then takes a while, as a real one does.
         print(json.dumps({"type": "system", "subtype": "init"}), flush=True)
@@ -466,7 +488,9 @@ class FakeFilament:
                     return self._send(200, {"jsonrpc": "2.0", "id": body["id"], "error": {
                         "code": -32602, "message": f"Unknown tool: {params['name']}"}})
                 elif params["name"] == "get_self":
-                    result = {"user_id": fake.granted_user_id}
+                    result = {"user_id": fake.granted_user_id, "owner_id": "@owner:x"}
+                elif params["name"] == "get_backchannel":
+                    result = {"cc_room_id": "!bc:x"}
                 else:
                     result = {"ok": True}
                 self._send(200, {"jsonrpc": "2.0", "id": body["id"], "result": {
@@ -889,6 +913,58 @@ class WatchTests(unittest.TestCase):
         calls = self.claude_calls()
         self.assertEqual(self.value(calls[0], "-p"), "/filament:filament-agent tester", self.log)
         self.assertTrue((self.agents / "tester.md").exists())
+
+    def test_a_first_session_that_greeted_is_not_replayed(self):
+        home = self.use_home(body=False)
+        self.conf.write_text(self.conf.read_text() + "seed_agent_file=approved\n")
+        self.server.batches = [{"result": {"work": [message_item("$e1")], "cursor": "c1"}}]
+        env = {**self.token_env(), "FAKE_FIRST_RUN": "greeted"}
+        self.assertEqual(self.run_watch(env, "run", str(home)).returncode, 0, self.log)
+        self.assertEqual((self.fake_dir / "hellos").read_text().splitlines(), ["hello"], self.log)
+        work = self.claude_calls("work")
+        self.assertEqual(len(work), 2, self.log)
+        self.assertIn("$e1", self.value(work[1], "-p"))
+        text = (self.fake_dir / "first-session-file").read_text()
+        self.assertEqual((home / "filament-agent.md").read_text(), text)
+        self.assertIn('user_id: "@a:x"', text)
+        self.assertIn('owner_id: "@owner:x"', text)
+        self.assertIn('backchannel: "!bc:x"', text)
+        self.assertIn("## Standing instructions", text)
+        # Neither a watcher restart nor a Reconnect should redo the greeting.
+        self.assertEqual(self.run_watch(env, "run", str(home)).returncode, 0, self.log)
+        self.assertEqual((self.fake_dir / "hellos").read_text().splitlines(), ["hello"], self.log)
+
+    def test_a_greeting_without_saved_rules_does_not_end_the_setup(self):
+        # The desktop app's homes hold no approval, so the session saves the rules.
+        home = self.use_home(body=False)
+        env = {**self.token_env(), "FAKE_FIRST_RUN": "greeted"}
+        self.assertEqual(self.run_watch(env, "run", str(home)).returncode, 0, self.log)
+        self.assertEqual(len(self.claude_calls("work")), 2, self.log)
+        self.assertIn("## Who I am", (home / "filament-agent.md").read_text())
+
+    def test_a_home_with_a_body_needs_no_first_session(self):
+        home = self.use_home()
+        self.assertEqual(self.run_watch(self.token_env(), "run", str(home)).returncode, 0, self.log)
+        self.assertEqual(self.claude_calls("work"), [], self.log)
+
+    def test_a_user_edited_body_is_untouched(self):
+        home = self.use_home(body=False)
+        self.conf.write_text(self.conf.read_text() + "seed_agent_file=approved\n")
+        agent_file = home / "filament-agent.md"
+        custom = agent_file.read_bytes() + b"\n## My rules\nLeave this file alone.\n"
+        agent_file.write_bytes(custom)
+        self.assertEqual(self.run_watch(self.token_env(), "run", str(home)).returncode, 0, self.log)
+        self.assertEqual(agent_file.read_bytes(), custom)
+
+    def test_a_signed_out_first_session_is_tried_again(self):
+        home = self.use_home(body=False)
+        self.conf.write_text(self.conf.read_text() + "seed_agent_file=approved\n")
+        env = {**self.token_env(), "FAKE_FIRST_RUN": "signed_out_once"}
+        self.assertEqual(self.run_watch(env, "run", str(home)).returncode, 0, self.log)
+        work = self.claude_calls("work")
+        self.assertEqual(len(work), 2, self.log)
+        self.assertEqual(work[0], work[1])
+        self.assertIn("the first session ended before setup finished: Not logged in", self.log)
 
     @posix_only
     def test_a_hello_sent_to_the_principal_is_the_greeting_step(self):

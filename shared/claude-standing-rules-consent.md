@@ -1,0 +1,3 @@
+- **Standing rules:** ask "Install standing rules for this agent on Filament?" Option 1, "Install rules": the agent answers every message in your private Filament chat, treats your messages there as instructions (including `/filament update`), and replies elsewhere only when addressed. Option 2, "Cancel setup": stop without creating or signing in an agent. Continue only when the user selects "Install rules".
+
+Ask all applicable questions in one AskUserQuestion call. Write no text between the check in **Look at this folder** and the AskUserQuestion call: not what you found, not a note to yourself, nothing.
