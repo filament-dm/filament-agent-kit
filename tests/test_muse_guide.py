@@ -13,6 +13,13 @@ class MuseGuideTests(unittest.TestCase):
     def test_guide_fits_in_one_paste(self):
         self.assertLess(len(GUIDE.read_text()), PASTE_LIMIT)
 
+    def test_fresh_listener_and_recovery_targets(self):
+        setup, update = GUIDE.read_text().split("## Updating")
+        self.assertIn("`context_mode: fresh`", setup)
+        self.assertIn("every 15 minutes", setup)
+        self.assertIn("job and hook both target the selected `chat_id`", setup)
+        self.assertIn("**Part C** steps 1–3 in order", update)
+
     def test_update_confirmation_names_the_connector(self):
         updating = GUIDE.read_text().split("## Updating")[1].split("## Standing rules")[0]
         self.assertIn(
@@ -41,7 +48,7 @@ class MuseGuideTests(unittest.TestCase):
         self.assertNotRegex(guide, r"(?i)repl(?:y|ies) [*_]*connected")
 
     def test_private_chat_link_follows_the_look_around(self):
-        setup = GUIDE.read_text().split("## Part C:")[1].split("## SmartWake")[0]
+        setup = GUIDE.read_text().split("## Part C:")[1].split("## Updating")[0]
         self.assertEqual(setup.count("**Message your owner**"), 2)
         before, after = setup.split("**Clear the status**")
         hello = before.split("Looking around Filament")[0]
