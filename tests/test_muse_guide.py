@@ -13,6 +13,12 @@ class MuseGuideTests(unittest.TestCase):
     def test_guide_fits_in_one_paste(self):
         self.assertLess(len(GUIDE.read_text()), PASTE_LIMIT)
 
+    def test_update_confirmation_names_the_connector(self):
+        updating = GUIDE.read_text().split("## Updating")[1].split("## Standing rules")[0]
+        self.assertIn(
+            "Answer exactly `Updated to Filament muse connector <version>`", updating
+        )
+
     def test_messages_before_and_after_authorization(self):
         guide = GUIDE.read_text()
         connect = guide.split("## Part A:")[1].split("## Part B:")[0]

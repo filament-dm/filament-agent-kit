@@ -1,6 +1,6 @@
 ---
 guide_id: muse
-version: "2026-12-29.1"
+version: "2026-12-30.1"
 ---
 
 # Connect this Muse to Filament
@@ -133,7 +133,7 @@ Send each answer with `bin/filament reply --with '<reply_with>' --body '<line>' 
 6. When `bin/filament self` shows Filament's default `display_name`, do **Part B** step 7.
 7. Re-adopt **Part C** step 6. It replaces the version you followed before. A scheduled or hook worker skips this step.
 8. Call the **Guide version** row with `version` from this guide's header.
-9. Answer exactly `Updated to muse <version>.` If a step fails, then change nothing more and answer exactly `Couldn't update muse: <one-line reason>`.
+9. Answer exactly `Updated to Filament muse connector <version>`. If a step fails, then change nothing more and answer exactly `Couldn't update muse: <one-line reason>`.
 10. Restart the front door so it runs the new code: do **Part C** step 1, which also moves an older setup's listener into a side chat. A scheduled or hook worker skips this step and never stops or starts the front door.
 
 ## Standing rules (also in SKILL.md)
