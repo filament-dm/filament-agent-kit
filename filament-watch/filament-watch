@@ -14,7 +14,7 @@
 
 set -u
 
-WATCH_VERSION="2026-12-21.2"
+WATCH_VERSION="2026-12-25.1"
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$HERE/$(basename "$0")"
 # Git Bash (MSYS2) or Cygwin: where the desktop app runs the watcher on Windows.
@@ -1212,8 +1212,25 @@ failure_kind() {
   esac
 }
 
+# Whether a session died because an open stream to the provider dropped
+# (HTTP/2 reset, broken pipe): transient. Refused or DNS errors may be
+# Filament's server, so they stay generic. Health stays session_failing.
+connection_lost() {
+  case $(printf '%s' "$1" | tr '[:upper:]' '[:lower:]') in
+    *"h2 protocol error"* | *"broken pipe"* | *brokenpipe* | *"connection reset"* | \
+      *"stream disconnected"* | *"stream closed"* | *"error reading a body"* | \
+      *econnreset* | *"socket hang up"*) return 0 ;;
+  esac
+  return 1
+}
+
 engine_label() {
   case $ENGINE in claude) echo "Claude Code" ;; codex) echo Codex ;; pi) echo Pi ;; *) echo "$ENGINE" ;; esac
+}
+
+# The provider's name for the principal.
+provider_label() {
+  case $ENGINE in claude) echo Anthropic ;; codex) echo OpenAI ;; *) echo "its model provider" ;; esac
 }
 
 # The model provider Filament is told about, none for Pi.
@@ -1288,7 +1305,11 @@ failure_note() {
     usage_limit) body="filament-watch: $engine is out of usage on this computer, so I can't answer for now. It said: ${why:-nothing}. Send your message again once the limit resets." ;;
     out_of_credits) body="filament-watch: $engine's account on this computer is out of credit, so I can't answer. It said: ${why:-nothing}. Add credit to the account, then send your message again." ;;
     signed_out) body="filament-watch: $engine on this computer isn't signed in, so I can't answer. It said: ${why:-nothing}. Sign it in again, then send your message again." ;;
-    *) body="filament-watch: a session for some of your work failed (exit $rc${why:+: $why}). It will run again with the next message there." ;;
+    *) if connection_lost "$why"; then
+      body="filament-watch: $engine lost its connection to $(provider_label) partway through a session, so it stopped. This is a network drop, the computer sleeping or a reset on the provider's side, not Filament. It will run again with the next message there. It said: ${why:-nothing}"
+    else
+      body="filament-watch: a session for some of your work failed (exit $rc${why:+: $why}). It will run again with the next message there."
+    fi ;;
   esac
   if mcp_tool message_principal "$(jq -nc --arg b "$body" '{markdown_body: $b}')" 30 >/dev/null 2>&1; then
     [ "$kind" = session_failing ] || touch "$STATE/told-$kind"

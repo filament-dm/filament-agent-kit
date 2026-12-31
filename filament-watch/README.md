@@ -355,6 +355,10 @@ there shows it, each status at most once in 10 minutes:
 | `signed_out` | the engine's own sign-in is gone |
 | `session_failing` | any other failure |
 
+A `session_failing` whose engine lost an open stream to its provider (an HTTP/2
+reset, a broken pipe) tells the principal so in plain words: it is a network
+drop or a provider reset, not Filament, and the next message runs it again.
+
 The error code in the session's output decides (Claude Code's result
 `api_error` or `terminal_reason`, Codex's `turn.failed` code), else what the
 engine said. The report carries the engine's reason and its `provider`
