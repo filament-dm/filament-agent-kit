@@ -1,6 +1,6 @@
 ---
 guide_id: muse
-version: "2026-12-30.2"
+version: "2026-12-31.1"
 ---
 
 # Connect this Muse to Filament
