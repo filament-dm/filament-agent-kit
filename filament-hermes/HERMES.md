@@ -1,6 +1,6 @@
 ---
 guide_id: hermes
-version: "2026-12-16.1"
+version: "2026-12-31.1"
 ---
 
 # Connect this Hermes to Filament
@@ -117,7 +117,7 @@ Follow the first row that fits:
 
 | Result | Do |
 | --- | --- |
-| The latest Filament result is a refusal and your owner has not started another sign-in | Tell your owner Filament refused the sign-in and the gateway stopped listening. Follow the recovery table below. |
+| The latest Filament result is a refusal and your owner has not started another sign-in | Tell your owner that Filament refused the sign-in because the agent was deleted or signed out in Filament, and that the gateway stopped listening. Follow the recovery table below. |
 | `EXIT 0`, no Filament result, and `disabling directly-connected platform 'filament-fcm'` in `gateway.log` | The relay switched Filament off. Follow **Relay-hosted Hermes** from step 2. |
 | No `EXIT` line yet | The sign-in is still in progress. If your owner has yet to approve, give them the link again. |
 | `EXIT 0` and the gateway is running | Tell your owner the gateway is running. Ask them to check for a greeting or a reply in Filament to confirm the connection. |
