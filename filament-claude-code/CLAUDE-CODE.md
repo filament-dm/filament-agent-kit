@@ -1,6 +1,6 @@
 ---
 guide_id: claude-code
-version: "2026-12-16.1"
+version: "2026-12-28.1"
 ---
 
 # Connect Claude Code to Filament
@@ -57,7 +57,11 @@ When the owner sends a fresh Connect request, including after deleting an agent,
 - **Folder:** ask unless an agent already lives here. Use AskUserQuestion so your user only clicks. Question: "Where should your agent work? It can read and change the files in its folder." Options, in this order and neither marked recommended: "Its own folder", described as "A new, private folder just for the agent, kept apart from your files", and "This folder", described as "<folder name>: the agent can read and change everything here".
 - **Name:** always ask, with AskUserQuestion too. "What should your agent be called in Filament?" Two options, neither marked recommended: "<their first name>'s agent" and "<their first name>'s Claude". When you don't know their name, the options are "My agent" and "Claude". Your user picks one or types their own under Other. They can rename it later by telling the agent.
 
-When both apply, ask both in one AskUserQuestion call. Write no text between the check in **Look at this folder** and the AskUserQuestion call: not what you found, not a note to yourself, nothing.
+<!-- shared:claude-standing-rules-consent:start -->
+- **Standing rules:** ask "Install standing rules for this agent on Filament?" Option 1, "Install rules": the agent answers every message in your private Filament chat, treats your messages there as instructions (including `/filament update`), and replies elsewhere only when addressed. Option 2, "Cancel setup": stop without creating or signing in an agent. Continue only when the user selects "Install rules".
+
+Ask all applicable questions in one AskUserQuestion call. Write no text between the check in **Look at this folder** and the AskUserQuestion call: not what you found, not a note to yourself, nothing.
+<!-- shared:claude-standing-rules-consent:end -->
 
 ## 3. Install the skill
 
@@ -82,7 +86,7 @@ mkdir -p ~/.filament/agents && until id=$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urando
 
 `<home>` is the folder it printed, and `<id>` is its last part. `<folder>` is `<home>`, unless your user chose this folder: then it is `$PWD`.
 
-Write the agent file and filament-watch's settings in the home, with the real values. The agent's first session fills in the rest of the agent file:
+Write the agent file and filament-watch's settings in the home, with the real values. The watcher fills in the approved standing rules before it starts the first session:
 
 ```bash
 cat > "<home>/filament-agent.md" <<'EOF'
@@ -94,7 +98,7 @@ dir: <folder>
 ---
 # <the name>
 EOF
-printf 'engine=claude\nagent=<id>\nserver=filament-<id>\ndir=%s\n' "<folder>" > "<home>/filament-watch.conf"
+printf 'engine=claude\nagent=<id>\nserver=filament-<id>\ndir=%s\nseed_agent_file=approved\n' "<folder>" > "<home>/filament-watch.conf"
 ```
 
 ## 5. Sign the agent in

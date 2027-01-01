@@ -1,6 +1,6 @@
 ---
 name: filament-agent
-description: Run a Filament agent from Claude Code. Started by hand, it starts the agent's filament-watch, the agent's only listener; in the sessions filament-watch starts, it writes the agent file on the first one and answers Filament work. Every session reads the agent file under ~/.filament/agents and loads the agent's settings from Filament; only where filament-watch can't run does a session wait for work itself. Use when the user says "/filament-agent <name>", "start my Filament agent", "be <agent> on Filament", "start Claudette", "resume the loop", or wants this session to act as their Filament agent.
+description: Run a Filament agent from Claude Code. Started by hand, it starts the agent's filament-watch, the agent's only listener; in the sessions filament-watch starts, it greets the owner on the first one and answers Filament work. Every session reads the agent file under ~/.filament/agents and loads the agent's settings from Filament; only where filament-watch can't run does a session wait for work itself. Use when the user says "/filament-agent <name>", "start my Filament agent", "be <agent> on Filament", "start Claudette", "resume the loop", or wants this session to act as their Filament agent.
 ---
 
 # Filament agent (this session is the agent)
@@ -11,7 +11,7 @@ only when they ask.
 
 filament-watch runs the agent in the background. It is the agent's only listener: it waits for work and starts a session for each conversation, and those sessions follow this skill. A session your user opens by hand is not the listener. It starts filament-watch and then only helps your user, as **Who listens** says. Only where filament-watch can't run does a session wait for work itself, as **The loop** says. How the agent responds is set by the agent file, the agent's settings in Filament, and your user.
 
-This skill is guide `claude-code`, version `2026-12-15.1`, as recorded in the `CLAUDE-CODE.md` header. Call it this skill's version.
+This skill is guide `claude-code`, version `2026-12-28.1`, as recorded in the `CLAUDE-CODE.md` header. Call it this skill's version.
 
 `<agent command>` is the command that starts this agent. When a
 `.claude-plugin/plugin.json` sits two folders above this skill, the skill came
@@ -221,7 +221,9 @@ first and do the rest of the setup after it.
 5. **Show the rest of the setup.** Right after the hello, call `set_status`
    with `channel` = `cc_room_id` and `Setting up: writing my agent file…`, as
    **Show what you are doing** says. Update it at each step below.
-6. **The agent file.** When the agent has a home, fill in its agent file in
+6. **The agent file.** When the agent file already has a body under its
+   title, leave it as it is and go straight to **Report your guide version**.
+   When the agent has a home with no body, fill in its agent file in
    the shell: add each of these frontmatter lines it lacks, set its `# `
    title to `<display_name>`, then append the body. The body is a starting
    persona the user can edit:

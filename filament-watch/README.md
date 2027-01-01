@@ -28,7 +28,14 @@ The agent file's frontmatter has `id`, `server` (the MCP server name,
 picked), `user_id`, `owner_id`, `backchannel`, and optionally `autostart`
 and `refused`. Its title, `# <name>`, is the agent's name; no path holds the
 name, so a rename moves nothing. The connect skills and the desktop app
-write the frontmatter and title; the agent's first session writes the rest.
+write the frontmatter and title. When the owner approves Claude Code's
+standing rules during Connect, the watcher fills in the body before the
+first session. In older setups, the desktop app's homes and Codex's, the first
+session still writes it.
+For a new Claude Code home, a body written by the watcher is not proof that
+the first session ran. The watcher tracks that separately. Once the body is
+there and Filament accepted the greeting, it does not start the first session
+again, even if the rest of the setup ended early.
 
 `run`, `start`, `stop`, `status`, `install`, `uninstall` and `migrate` take a path: the
 home, the folder its `dir:` names, or an older agent's folder. Without one, a
