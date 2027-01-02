@@ -1,6 +1,6 @@
 ---
 guide_id: pi
-version: "2026-12-16.1"
+version: "2027-01-02.1"
 ---
 
 # Connect a Pi agent to Filament
@@ -78,7 +78,7 @@ sleep 3; cat /tmp/filament-<id>-login.txt
 
 2. Show your user the full link from step 1 on its own line in backticks. In the same turn, run the `bash` command in step 3 to wait while they sign in.
 
-   > Filament's sign-in page should have opened in your browser. Sign in with your phone number, then press **Connect agent**. I'm waiting for your approval.
+   > Filament's sign-in page should have opened in your browser. Sign in with your Filament email address or phone number, then press **Connect agent**. I'm waiting for your approval.
    >
    > If no page opened, open this link:
    >
